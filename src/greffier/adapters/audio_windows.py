@@ -181,6 +181,16 @@ def start(arguments: list[str], destination: Path) -> int:
         raise
 
 
+def replay_finished(pid: int) -> bool:
+    """A naturally completed replay still has a recording result to collect."""
+    worker = _WORKERS.get(pid)
+    if worker is not None and worker.poll() is None:
+        return False
+    _WORKERS.pop(pid, None)
+    stop(pid)
+    return True
+
+
 def stop(pid: int) -> None:
     root = _control_root()
     registration = root / str(pid)

@@ -27,6 +27,19 @@ REPLAYABLE = frozenset({".wav", ".flac", ".mp3", ".m4a", ".ogg", ".opus", ".mp4"
 _STARTED: dict[int, subprocess.Popen[bytes]] = {}
 
 
+def replay_finished(pid: int) -> bool:
+    """Poll the child through its owning handle and release it when it exits."""
+    if SYSTEM == "Windows":
+        from greffier.adapters.audio_windows import replay_finished as worker_finished
+
+        return worker_finished(pid)
+    encoder = _STARTED.get(pid)
+    if encoder is not None and encoder.poll() is None:
+        return False
+    _STARTED.pop(pid, None)
+    return True
+
+
 class FfmpegRecorder:
     def __init__(self, device: str, maximum_length: int = 14_400, *, loopback: str = "") -> None:
         self.device = device

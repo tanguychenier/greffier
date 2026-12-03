@@ -147,6 +147,7 @@ jobs:
         run: >-
           uv run --locked pytest tests/adapters/test_audio_windows.py
           tests/adapters/test_audio_dshow.py tests/interface/test_windows_audio_choices.py
+          tests/interface/test_replay.py
 
   mutants:
     # A job of its own: the whole domain takes six to eight minutes on four

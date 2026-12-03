@@ -71,9 +71,24 @@ class TestReplayingFromTheCommandLine:
         data.mkdir(parents=True)
         return settings, data
 
+    @pytest.mark.parametrize("use_windows_worker", [False, True])
     def test_the_file_is_played_to_the_end_and_the_state_comes_back_to_rest(
-        self, machine, tmp_path
+        self, machine, tmp_path, monkeypatch, use_windows_worker
     ):
+        from greffier.adapters import audio_ffmpeg, audio_windows
+
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+        if use_windows_worker:
+            monkeypatch.setattr(audio_ffmpeg, "SYSTEM", "Windows")
+        started = []
+        start = FfmpegRecorder.start_recording
+
+        def capture_pid(recorder, path):
+            pid = start(recorder, path)
+            started.append(pid)
+            return pid
+
+        monkeypatch.setattr(FfmpegRecorder, "start_recording", capture_pid)
         settings, data = machine
         audio = _a_second_of_silence(tmp_path / "reunion.wav")
         answered = runner.invoke(
@@ -91,6 +106,10 @@ class TestReplayingFromTheCommandLine:
 
         state = recording(Config.load(settings)).read()
         assert state.phase.value != "enregistrement"
+        assert started and started[0] not in audio_ffmpeg._STARTED
+        assert started[0] not in audio_windows._WORKERS
+        if audio_ffmpeg.SYSTEM == "Windows":
+            assert not list((tmp_path / "greffier/capture").iterdir())
 
     def test_a_file_that_does_not_exist_is_refused(self, machine, tmp_path):
         settings, _ = machine

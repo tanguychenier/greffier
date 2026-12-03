@@ -842,7 +842,11 @@ def replay(
     typer.echo(f"  {state.audio}")
     if _launch_live(config, config_file):
         typer.echo("  Ce qui se dit s'affiche dans la fenêtre, comme en réunion.")
-    _wait_for_the_end_of(state.pid, config)
+    try:
+        _wait_for_the_end_of(state.pid, config)
+    except RuntimeError as trouble:
+        typer.secho(f"✗ {trouble}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from trouble
     stop_recording(
         without_processing=without_processing, without_sending=without_sending,
         config_file=config_file,
@@ -855,20 +859,14 @@ def _wait_for_the_end_of(pid: int | None, config: Config) -> None:
     The encoder is a child of this process: it is reaped here the moment it
     exits, so that the state never shows a recording cut short.
     """
-    import os
     import time
 
-    from greffier.application.record import _alive
+    from greffier.adapters.audio_ffmpeg import replay_finished
     from greffier.domain.models import Phase
 
-    while pid is not None and _alive(pid):
-        try:
-            done, _ = os.waitpid(pid, os.WNOHANG)
-        except ChildProcessError:
-            done = pid if not _alive(pid) else 0
-        if done:
-            return
+    while pid is not None and not replay_finished(pid):
         if recording(config).read().phase is not Phase.RECORDING:
+            replay_finished(pid)  # The worker may have exited during the state read.
             return
         time.sleep(0.5)
 
