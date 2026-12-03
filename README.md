@@ -271,6 +271,11 @@ cp .env.exemple .env        # at the root, or in the configuration folder
 `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, when set, win everywhere. A machine
 installed before that change is moved by the installer, losing nothing.
 
+In **Réunions → Supprimer**, Greffier shows the local files, memory entry and
+index entry it will remove before asking you to confirm. The equivalent command
+is `greffier oublier`. Keep track of backups and files exported elsewhere
+separately. The shared voice bank has its own deletion controls.
+
 The common settings live **in the window**, Settings tab: microphone, writer's
 account, transcription model and language, writer and its model, recipient, live
 transcription, light or dark appearance. **No button to confirm**: every change

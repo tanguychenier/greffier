@@ -9,9 +9,13 @@ another the way this does.
 from __future__ import annotations
 
 import json
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
+from greffier.adapters.private_files import write_private_text
 from greffier.domain.memory import Trace
 
 #: Read back at most this many meetings. What the header can carry is bounded
@@ -23,14 +27,71 @@ def file_in(folder: Path) -> Path:
     return folder / "memoire.jsonl"
 
 
-def remember(file: Path, trace: Trace) -> None:
-    """Files what a meeting left. Never raises: minutes are worth more."""
-    if trace.empty:
-        return
+@contextmanager
+def _writing(file: Path) -> Iterator[None]:
+    """Keep an append from being lost during an atomic replacement."""
     file.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(asdict(trace), ensure_ascii=False)
-    with file.open("a", encoding="utf-8") as output_:
-        output_.write(line + "\n")
+    # Lock a stable sidecar because erasure replaces the memory file's inode.
+    with file.with_name(f".{file.name}.lock").open("a+b") as lock:
+        lock.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def remember(
+    file: Path, trace: Trace, *, index: Callable[[Trace], None] | None = None,
+) -> None:
+    """Files what a meeting left and updates the index under the same lock."""
+    if trace.empty and index is None:
+        return
+    with _writing(file):
+        if not trace.empty:
+            line = json.dumps(asdict(trace), ensure_ascii=False)
+            with file.open("a", encoding="utf-8") as output_:
+                output_.write(line + "\n")
+        if index is not None:
+            index(trace)
+
+
+def _belongs_to(line: str, identifier: str) -> bool:
+    try:
+        entry = json.loads(line)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(entry, dict) and entry.get("identifier") == identifier
+
+
+def has_meeting(file: Path, identifier: str) -> bool:
+    """Whether memory contains a trace for this exact meeting."""
+    try:
+        stream = file.open(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    with stream:
+        return any(_belongs_to(line, identifier) for line in stream)
+
+
+def forget_meeting(
+    file: Path, identifier: str, *, unindex: Callable[[str], bool],
+) -> tuple[bool, bool]:
+    """Removes all memory entries for a meeting and its indexed facts."""
+    with _writing(file):
+        remembered = False
+        if file.exists():
+            with file.open(encoding="utf-8") as stream:
+                lines = stream.readlines()
+            kept = [line for line in lines if not _belongs_to(line, identifier)]
+            remembered = len(kept) != len(lines)
+            if remembered:
+                write_private_text(file, "".join(kept))
+        return remembered, unindex(identifier)
 
 
 def recall(file: Path, limit: int = LAST_ONES) -> list[Trace]:

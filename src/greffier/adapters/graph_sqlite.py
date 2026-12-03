@@ -85,6 +85,58 @@ def forget_person(file: Path, name: str) -> int:
         return efface
 
 
+def has_meeting(file: Path, identifier: str) -> bool:
+    """Whether the index still contains a node or relation for this meeting."""
+    if not file.exists():
+        return False
+    pair = (Kind.MEETING.value, identifier)
+    try:
+        with closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True)) as index:
+            return index.execute(
+                "SELECT 1 FROM noeud WHERE genre = ? AND cle = ? "
+                "UNION ALL SELECT 1 FROM arete WHERE (genre_debut = ? AND cle_debut = ?) "
+                "OR (genre_fin = ? AND cle_fin = ?) LIMIT 1",
+                pair * 3,
+            ).fetchone() is not None
+    except sqlite3.Error as trouble:
+        raise OSError("Impossible de lire l'index local des réunions.") from trouble
+
+
+def forget_meeting(file: Path, identifier: str) -> bool:
+    """Drop the meeting and facts attached to no other node of the index."""
+    if not file.exists():
+        return False
+    pair = (Kind.MEETING.value, identifier)
+    try:
+        with closing(sqlite3.connect(file)) as index, index:
+            index.execute("PRAGMA secure_delete = ON")
+            index.execute("BEGIN IMMEDIATE")
+            neighbours = index.execute(
+                "SELECT genre_fin, cle_fin FROM arete WHERE genre_debut = ? AND cle_debut = ? "
+                "UNION SELECT genre_debut, cle_debut FROM arete "
+                "WHERE genre_fin = ? AND cle_fin = ?",
+                pair * 2,
+            ).fetchall()
+            edges = index.execute(
+                "DELETE FROM arete WHERE (genre_debut = ? AND cle_debut = ?) "
+                "OR (genre_fin = ? AND cle_fin = ?)",
+                pair * 2,
+            ).rowcount
+            meeting = index.execute(
+                "DELETE FROM noeud WHERE genre = ? AND cle = ?", pair,
+            ).rowcount
+            # A person, topic or fact may still belong to another meeting.
+            index.executemany(
+                "DELETE FROM noeud WHERE genre = ? AND cle = ? "
+                "AND NOT EXISTS (SELECT 1 FROM arete WHERE genre_debut = ? AND cle_debut = ?) "
+                "AND NOT EXISTS (SELECT 1 FROM arete WHERE genre_fin = ? AND cle_fin = ?)",
+                (node * 3 for node in neighbours if node[0] != Kind.MEETING.value),
+            )
+            return bool(edges or meeting)
+    except sqlite3.Error as trouble:
+        raise OSError("Impossible d'effacer la réunion de l'index local.") from trouble
+
+
 def known_about(file: Path, subject: str, meetings_at_most: int = 5) -> Known:
     """What is known around a subject, most recent first."""
     if not file.exists() or not subject.strip():

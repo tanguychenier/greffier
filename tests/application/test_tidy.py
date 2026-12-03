@@ -2,7 +2,16 @@
 
 from pathlib import Path
 
-from greffier.application.tidy import Places, forget, pieces_de, readable
+import pytest
+
+from greffier.application.tidy import (
+    DerivedCopies,
+    Places,
+    forget,
+    pieces_de,
+    plan_erasure,
+    readable,
+)
 
 
 def locations(root: Path) -> Places:
@@ -64,8 +73,11 @@ class TestForgettingAMeeting:
     def test_everything_is_deleted(self, tmp_path):
         where_in = locations(tmp_path)
         lay_out_a_meeting(where_in)
+        planned = sum(piece.bytes_read for piece in pieces_de(where_in, "2026-09-09_10h05_reunion"))
         erased = forget(where_in, "2026-09-09_10h05_reunion")
-        assert len(erased) == 6
+        assert erased.files == 6
+        assert erased.freed_bytes == planned
+        assert not erased.failures
         assert pieces_de(where_in, "2026-09-09_10h05_reunion") == []
 
     def test_the_other_meetings_are_untouched(self, tmp_path):
@@ -79,7 +91,70 @@ class TestForgettingAMeeting:
         where_in = locations(tmp_path)
         lay_out_a_meeting(where_in)
         forget(where_in, "2026-09-09_10h05_reunion")
-        assert forget(where_in, "2026-09-09_10h05_reunion") == []
+        erased = forget(where_in, "2026-09-09_10h05_reunion")
+        assert not erased.files and not erased.freed_bytes and not erased.failures
+
+    def test_preview_includes_derived_copies_and_never_touches_them(self, tmp_path):
+        copies = {"reunion": ("mémoire des réunions",)}
+        derived = DerivedCopies(copies.__getitem__, copies.pop)
+        plan = plan_erasure(locations(tmp_path), "reunion", derived)
+        assert not plan.empty
+        assert not plan.files
+        assert "mémoire des réunions" in plan.description()
+        assert "sauvegardes" in plan.description()
+        assert "reunion" in copies
+
+    def test_a_failed_derived_erasure_keeps_the_meeting_available_to_retry(self, tmp_path):
+        where_in = locations(tmp_path)
+        lay_out_a_meeting(where_in, "réunion")
+
+        def refused(_identifier):
+            raise OSError("index inutilisable")
+
+        result = forget(where_in, "réunion", DerivedCopies(lambda _: (), refused))
+        assert result.failures == ["index inutilisable"]
+        assert result.files == 0
+        assert len(pieces_de(where_in, "réunion")) == 6
+
+    def test_a_failed_file_erasure_preserves_the_master_for_a_retry(self, tmp_path):
+        where_in = locations(tmp_path)
+        lay_out_a_meeting(where_in, "réunion")
+        path = where_in.transcripts / "réunion.srt"
+        path.mkdir()  # A non-file with an otherwise managed name cannot be unlinked.
+        result = forget(where_in, "réunion")
+        assert result.files == 5
+        assert len(result.failures) == 1
+        assert "réunion.srt" in result.failures[0]
+        assert (where_in.meetings / "réunion.json").exists()
+
+    @pytest.mark.parametrize("name", ["", ".", "..", "un/deux", "un\\deux", "C:réunion"])
+    def test_only_a_meeting_identifier_may_be_used_for_erasure(self, tmp_path, name):
+        with pytest.raises(ValueError, match="Identifiant"):
+            forget(locations(tmp_path), name)
+
+    def test_a_case_alias_is_refused_before_any_file_is_removed(self, tmp_path, monkeypatch):
+        where_in = locations(tmp_path)
+        lay_out_a_meeting(where_in, "Recette")
+        alias = where_in.meetings / "RECETTE.json"
+        actual_exists = Path.exists
+        monkeypatch.setattr(Path, "exists", lambda path: path == alias or actual_exists(path))
+        with pytest.raises(ValueError, match="identifiant exact"):
+            forget(where_in, "RECETTE")
+        assert (where_in.meetings / "Recette.json").is_file()
+
+    def test_owned_video_and_exports_are_erased_with_the_meeting(self, tmp_path):
+        where_in = locations(tmp_path)
+        paths = [
+            where_in.recordings / "réunion.WebM",
+            where_in.transcripts / "réunion.srt",
+            where_in.transcripts / "réunion.vtt",
+            where_in.transcripts / "réunion.csv",
+        ]
+        for path in paths:
+            path.write_bytes(b"synthetic")
+        result = forget(where_in, "réunion")
+        assert result.files == len(paths)
+        assert not any(path.exists() for path in paths)
 
 
 class TestAWeightAPersonCanRead:
