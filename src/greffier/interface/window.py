@@ -119,6 +119,7 @@ class Window:
         self.config = config
         self.recorder = recording(config)
         self.store = store(config)
+        self._search_dialog: tk.Toplevel | None = None
         self.troubles = troubles(config)
         self.colours = palette(config.appearance.theme)
         self.jobs: list[Job] = []
@@ -463,13 +464,14 @@ class Window:
             ("deposer", self._drop_files, 116, False),
             ("renommer", self._rename_selection, 110, False),
             ("exporter", self._export_selection, 110, False),
+            ("rechercher", self._search_library, 125, False),
             ("rafraichir", self._load_meetings, 116, False),
         ):
             button = Button(actions, self.says(f"reunions.{key}"), action, self.colours,
                             principal=principal, width=width, height=34)
             if key == "traiter":
                 button._in_front()
-            if key != "rafraichir":
+            if key not in {"rafraichir", "rechercher"}:
                 self.meeting_buttons.append(button)
             actions.add(button, width)
         apart = tk.Frame(inside, bg=self.colours.board)
@@ -481,6 +483,24 @@ class Window:
         self.meeting_buttons.append(delete_one)
         self.listing.bind("<<TreeviewSelect>>", lambda _e: self._load_voices())
         self._load_meetings()
+
+    def _search_library(self) -> None:
+        from greffier.interface.meeting_search import MeetingSearch
+        from greffier.interface.readable import meeting_title
+
+        if self._search_dialog is not None and self._search_dialog.winfo_exists():
+            self._search_dialog.lift()
+            return
+        self._search_dialog = MeetingSearch(
+            self.root, self.store,
+            lambda meeting: meeting_title(meeting, self.config.paths.minutes_folder),
+            self._select_search_result, self.says, self.colours,
+        )
+
+    def _select_search_result(self, identifier: str) -> None:
+        if not self.listing.exists(identifier):
+            self._load_meetings()
+        self._choose(identifier)
 
     def _live_tab(self) -> None:
         """What is being said, while it is said, and correctable there."""

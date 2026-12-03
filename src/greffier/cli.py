@@ -1075,6 +1075,44 @@ def meetings(
             f"{named_ones}/{total} voix nommées  couverture {coverage}"
         )
 
+@application.command("rechercher")
+def search_meetings(
+    query: str = typer.Argument(..., help="Mots à retrouver dans un titre ou un passage"),
+    limit: int = typer.Option(50, "--limite", min=1, help="Nombre maximal de résultats"),
+    config_file: Path = typer.Option(None, "--config", help="Fichier de configuration"),
+) -> None:
+    """Recherche dans les titres et transcriptions des réunions, sur cet appareil."""
+    from greffier.application.search import find, terms
+    from greffier.interface.readable import clock, meeting_title
+
+    words = terms(query)
+    if not words:
+        raise typer.BadParameter("Saisissez au moins un mot à rechercher.", param_hint="MOTS")
+    config = Config.load(config_file)
+    try:
+        result = find(store(config), words,
+                      lambda meeting: meeting_title(meeting, config.paths.minutes_folder),
+                      limit=limit)
+    except OSError as trouble:
+        typer.echo(f"Recherche impossible : {trouble}", err=True)
+        raise typer.Exit(1) from trouble
+
+    for match in result.matches:
+        label = match.identifier
+        if match.title != label:
+            label += f" — {match.title}"
+        if match.start is None:
+            typer.echo(f"{label} [titre]")
+        else:
+            speaker = f" · {match.speaker}" if match.speaker else ""
+            typer.echo(f"{label} [{clock(match.start)}{speaker}]\n  {match.text}")
+    if not result.matches:
+        typer.echo("Aucun résultat.")
+    if result.truncated:
+        typer.echo(f"Les {limit} premiers résultats sont affichés.", err=True)
+    if result.unreadable:
+        typer.echo(f"Réunions illisibles ignorées : {result.unreadable}.", err=True)
+
 @application.command("voix")
 def voice(
     meeting: str = typer.Argument(None, help="Réunion à annoter (défaut : la dernière)"),
