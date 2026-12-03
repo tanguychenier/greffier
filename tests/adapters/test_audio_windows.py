@@ -152,6 +152,51 @@ def test_a_failed_finalization_stays_failed_for_repeated_callers(monkeypatch, tm
             audio_windows.stop(41)
 
 
+@pytest.mark.parametrize("winerror", [5, 32])
+def test_stop_retries_native_windows_sharing_conflicts(monkeypatch, tmp_path, winerror):
+    monkeypatch.setattr(audio_windows, "_control_root", lambda: tmp_path)
+    control = tmp_path / "encoder-test"
+    control.mkdir()
+    registration = tmp_path / "41"
+    registration.write_text(control.name, encoding="ascii")
+    (control / "result").write_text("0", encoding="ascii")
+    unlink = Path.unlink
+    conflicts = [False, False]
+
+    def temporarily_open_elsewhere(path, **options):
+        if path == registration and conflicts:
+            conflicts.pop()
+            trouble = PermissionError("file still open by the other stopper")
+            trouble.winerror = winerror
+            raise trouble
+        return unlink(path, **options)
+
+    monkeypatch.setattr(Path, "unlink", temporarily_open_elsewhere)
+    audio_windows.stop(41)
+    assert not list(tmp_path.iterdir())
+
+
+def test_stop_keeps_verified_result_if_windows_cannot_remove_registration(monkeypatch, tmp_path):
+    monkeypatch.setattr(audio_windows, "_control_root", lambda: tmp_path)
+    monkeypatch.setattr(audio_windows, "_SHARING_TIMEOUT", 0)
+    control = tmp_path / "encoder-test"
+    control.mkdir()
+    registration = tmp_path / "41"
+    registration.write_text(control.name, encoding="ascii")
+    result = control / "result"
+    result.write_text("0", encoding="ascii")
+
+    def unavailable(*_args, **_kwargs):
+        trouble = PermissionError("file still open by the other stopper")
+        trouble.winerror = 5
+        raise trouble
+
+    monkeypatch.setattr(Path, "unlink", unavailable)
+    audio_windows.stop(41)
+    assert registration.read_text(encoding="ascii") == control.name
+    assert result.read_text(encoding="ascii") == "0"
+
+
 @pytest.mark.parametrize("found", [(), ("ffmpeg",), ("ffprobe",), ("ffmpeg", "ffprobe")])
 def test_audio_requirements_check_each_tool_separately(monkeypatch, found):
     monkeypatch.setattr(shutil, "which", lambda tool: f"/bin/{tool}" if tool in found else None)
