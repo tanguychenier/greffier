@@ -55,8 +55,48 @@ def test_recording_and_dictation_use_the_same_real_input(monkeypatch):
     monkeypatch.setattr(audio_ffmpeg, "SYSTEM", "Windows")
     monkeypatch.setattr(dictation_ffmpeg, "SYSTEM", "Windows")
     expected = ["-f", "dshow", "-i", "audio=Microphone (USB)"]
-    assert audio_ffmpeg.FfmpegRecorder("default")._input() == expected
+    assert audio_ffmpeg.FfmpegRecorder("default")._input() == [*expected, "-ac", "1"]
     assert dictation_ffmpeg._input("") == expected
+
+
+def test_loopback_opens_two_inputs_and_does_not_change_dictation(monkeypatch):
+    monkeypatch.setattr(audio_ffmpeg, "SYSTEM", "Windows")
+    monkeypatch.setattr(dictation_ffmpeg, "SYSTEM", "Windows")
+    monkeypatch.setattr(audio_dshow, "devices", lambda: ("Stereo Mix", "Microphone (USB)"))
+    recorder = audio_ffmpeg.FfmpegRecorder("Microphone (USB)", loopback="Stereo Mix")
+    args = recorder._input()
+    assert [args[index + 1] for index, value in enumerate(args) if value == "-i"] == [
+        "audio=Microphone (USB)", "audio=Stereo Mix",
+    ]
+    assert args[-2:] == ["-map", "[meeting]"]
+    assert dictation_ffmpeg._input("Microphone (USB)") == [
+        "-f", "dshow", "-i", "audio=Microphone (USB)",
+    ]
+
+
+@pytest.mark.parametrize(("microphone", "loopback", "listed", "message"), [
+    ("default", "Stereo Mix", ("Stereo Mix",), "audio.entree"),
+    ("Stereo Mix", "Stereo Mix", ("Stereo Mix",), "distincts"),
+    ("Mic", "Stereo Mix", ("Mic",), "Stereo Mix"),
+    ("Mic", "Stereo Mix", ("Mic", "Mic", "Stereo Mix"), "Mic"),
+])
+def test_missing_or_ambiguous_loopback_configuration_is_refused(
+    monkeypatch, microphone, loopback, listed, message,
+):
+    monkeypatch.setattr(audio_dshow, "devices", lambda: listed)
+    with pytest.raises(RuntimeError, match=message):
+        audio_dshow.meeting_inputs(microphone, loopback)
+
+
+def test_loopback_setting_is_saved_and_wired(monkeypatch, tmp_path):
+    from greffier.adapters.configuration import Config, save_settings
+    from greffier.wiring import _audio_recorder
+
+    monkeypatch.setenv("GREFFIER_AUDIO__BOUCLE", "Mixage stéréo")
+    config = Config()
+    path = save_settings(config, tmp_path)
+    monkeypatch.delenv("GREFFIER_AUDIO__BOUCLE")
+    assert _audio_recorder(Config.load(path)).loopback == "Mixage stéréo"
 
 
 @pytest.mark.parametrize("inputs", [(), ("USB",)])
@@ -72,3 +112,12 @@ def test_native_wasapi_is_not_claimed_as_a_verified_directshow_loopback(monkeypa
     assert not reading.present
     assert not reading.is_blocking
     assert "DirectShow" in reading.remedy
+
+
+@pytest.mark.parametrize("inputs", [(), ("Stereo Mix",), ("Stereo Mix", "Stereo Mix")])
+def test_the_loopback_diagnostic_only_checks_a_unique_device(monkeypatch, inputs):
+    monkeypatch.setattr(system_diagnostic, "SYSTEM", "Windows")
+    monkeypatch.setattr(audio_dshow, "devices", lambda: inputs)
+    reading = system_diagnostic.system_capture("Stereo Mix")
+    assert reading.present == (inputs == ("Stereo Mix",))
+    assert not reading.is_blocking

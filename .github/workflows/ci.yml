@@ -119,6 +119,29 @@ jobs:
         # it, and faulthandler prints the stack of the test it hung on.
         run: uv run pytest tests/ -v -o faulthandler_timeout=300
 
+  windows-audio:
+    name: Windows recording process and WAV finalization
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          python-version: '3.13'
+      - name: FFmpeg
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ffmpeg -version
+      - name: Recording without a physical audio device
+        run: >-
+          uv run --locked pytest tests/adapters/test_audio_windows.py
+          tests/adapters/test_audio_dshow.py tests/interface/test_windows_audio_choices.py
+
   mutants:
     # A job of its own: the whole domain takes six to eight minutes on four
     # cores, which must not hold the three checks above back; it blocks the

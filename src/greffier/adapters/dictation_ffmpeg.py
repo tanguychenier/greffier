@@ -55,27 +55,34 @@ class Dictation:
         if self.recording:
             return
         destination.parent.mkdir(parents=True, exist_ok=True)
+        if SYSTEM == "Windows":
+            destination.unlink(missing_ok=True)
         self._file = destination
         self._process = subprocess.Popen(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
              *_input(self.device),
              "-t", str(self.maximum),
              "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(destination)],
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE if SYSTEM == "Windows" else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if SYSTEM == "Windows" else 0,
         )
 
     def stop(self) -> Path | None:
         """Closes it and hands back the file, or None when nothing was said.
 
-        SIGINT and not SIGKILL, for the same reason as the meeting recorder: a
-        wav whose header was never written is not a sentence, it is a file.
+        Let FFmpeg finalize the WAV before checking for samples.
         """
         process, file = self._process, self._file
         self._process, self._file = None, None
         if process is None or file is None:
             return None
-        if process.poll() is None:
+        if SYSTEM == "Windows":
+            from greffier.adapters.audio_windows import finish_encoder
+
+            if finish_encoder(process, timeout=2) != 0:
+                raise RuntimeError("FFmpeg n'a pas terminé l'écriture de la dictée correctement.")
+        elif process.poll() is None:
             process.send_signal(signal.SIGINT)
             for _ in range(40):
                 if process.poll() is not None:

@@ -29,9 +29,10 @@ _STARTED: dict[int, subprocess.Popen[bytes]] = {}
 
 
 class FfmpegRecorder:
-    def __init__(self, device: str, maximum_length: int = 14_400) -> None:
+    def __init__(self, device: str, maximum_length: int = 14_400, *, loopback: str = "") -> None:
         self.device = device
         self.maximum_length = maximum_length
+        self.loopback = loopback
 
     def _input(self) -> list[str]:
         # A file in place of a device: the recording is played at its own
@@ -44,9 +45,9 @@ class FfmpegRecorder:
             return ["-f", "avfoundation", "-i", f":{self._avfoundation_index()}"]
         if SYSTEM == "Linux":
             return ["-f", "pulse", "-i", self.device]
-        from greffier.adapters.audio_dshow import input_name
+        from greffier.adapters.audio_dshow import meeting_inputs
 
-        return ["-f", "dshow", "-i", f"audio={input_name(self.device)}"]
+        return meeting_inputs(self.device, self.loopback)
 
     def replays_a_file(self) -> bool:
         """Whether the input names a recording rather than a device."""
@@ -83,21 +84,27 @@ class FfmpegRecorder:
 
     def start_recording(self, destination: Path) -> int:
         destination.parent.mkdir(parents=True, exist_ok=True)
+        globals_ = ["-hide_banner", "-loglevel", "error"]
+        arguments = [*self._input(), "-t", str(self.maximum_length),
+                     "-ar", "16000", "-c:a", "pcm_s16le", str(destination)]
+        if SYSTEM == "Windows":
+            from greffier.adapters.audio_windows import start
+
+            return start([*globals_, "-n", *arguments], destination)
         process = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-             *self._input(), "-t", str(self.maximum_length),
-             "-ar", "16000", "-c:a", "pcm_s16le", str(destination)],
+            ["ffmpeg", *globals_, "-nostdin", *arguments],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         _STARTED[process.pid] = process
         return process.pid
 
     def stop_recording(self, process_id: int) -> None:
-        """Stops with SIGINT, never with SIGKILL.
+        """Give FFmpeg time to finalize the WAV before reading it."""
+        if SYSTEM == "Windows":
+            from greffier.adapters.audio_windows import stop
 
-        SIGKILL leaves the file's header unwritten, and a wav without a header is an
-        unreadable meeting.
-        """
+            stop(process_id)
+            return
         import os
         import time
 
@@ -207,20 +214,28 @@ class FfmpegRecorder:
 
     def try_it(self, device: str, seconds: float = 1.5) -> float:
         """Listens briefly to an input and returns its level."""
-        if SYSTEM != "Darwin":
-            return 0.0
         try:
-            index = self._index_of(device)
+            if SYSTEM == "Darwin":
+                arguments = ["-f", "avfoundation", "-i", f":{self._index_of(device)}"]
+            elif SYSTEM == "Windows":
+                from greffier.adapters.audio_dshow import meeting_inputs
+
+                arguments = meeting_inputs(device, "")
+            else:
+                return 0.0
         except RuntimeError:
             return DIGITAL_SILENCE
         with tempfile.TemporaryDirectory() as folder:
             trial = Path(folder) / "essai.wav"
-            done = subprocess.run(
-                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                 "-f", "avfoundation", "-i", f":{index}", "-t", f"{seconds}",
-                 "-ar", "16000", str(trial)],
-                capture_output=True, text=True, check=False,
-            )
+            try:
+                done = subprocess.run(
+                    ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *arguments,
+                     "-t", str(seconds), "-ar", "16000", str(trial)],
+                    capture_output=True, text=True, check=False, timeout=seconds + 5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return DIGITAL_SILENCE
             if done.returncode != 0 or not trial.exists():
                 return DIGITAL_SILENCE
             measures = self.levels(trial)
