@@ -1,8 +1,11 @@
 """Knowing whether a later version exists, without ever bringing the window down."""
 
+import hashlib
 import json
 import os
+import stat
 import subprocess
+import sys
 import urllib.error
 from io import BytesIO
 from typing import ClassVar
@@ -282,6 +285,8 @@ class TestTheArtefactForThisSystem:
              "browser_download_url": "https://exemple/Greffier-windows.zip"},
             {"name": "Greffier-linux.tar.gz",
              "browser_download_url": "https://exemple/Greffier-linux.tar.gz"},
+            {"name": updates.APPIMAGE_ASSET,
+             "browser_download_url": f"https://exemple/{updates.APPIMAGE_ASSET}"},
         ],
     }
 
@@ -297,11 +302,24 @@ class TestTheArtefactForThisSystem:
     ):
         monkeypatch.setattr(updates.platform, "system", lambda: system)
         monkeypatch.setattr(updates.platform, "machine", lambda: processor)
+        monkeypatch.delenv("APPIMAGE", raising=False)
         answer(monkeypatch, self.PUBLICATION)
         verdict = updates.check()
         assert verdict.artefact_name == expected
         assert verdict.artefact.endswith(expected)
         assert verdict.downloadable
+
+    @pytest.mark.parametrize(("processor", "expected"), [
+        ("x86_64", updates.APPIMAGE_ASSET),
+        ("aarch64", "Greffier-linux.tar.gz"),
+    ])
+    @pytest.mark.usefixtures("installed_0_2_0")
+    def test_running_appimage_selects_its_build(self, monkeypatch, tmp_path, processor, expected):
+        monkeypatch.setattr(updates.platform, "system", lambda: "Linux")
+        monkeypatch.setattr(updates.platform, "machine", lambda: processor)
+        monkeypatch.setenv("APPIMAGE", str(tmp_path / "running.AppImage"))
+        answer(monkeypatch, self.PUBLICATION)
+        assert updates.check().artefact_name == expected
 
     @pytest.mark.usefixtures("installed_0_2_0")
     def test_an_intel_mac_never_takes_the_apple_silicon_bundle(
@@ -346,6 +364,7 @@ class TestTheArtefactForThisSystem:
     def test_a_malformed_entry_does_not_hide_the_archives_after_it(self, monkeypatch):
         monkeypatch.setattr(updates.platform, "system", lambda: "Linux")
         monkeypatch.setattr(updates.platform, "machine", lambda: "x86_64")
+        monkeypatch.delenv("APPIMAGE", raising=False)
         assets = ["Greffier-linux.tar.gz", *self.PUBLICATION["assets"]]  # type: ignore[misc]
         answer(monkeypatch, {**self.PUBLICATION, "assets": assets})
         assert updates.check().artefact_name == "Greffier-linux.tar.gz"
@@ -414,6 +433,26 @@ class TestDownloadingAndUnpacking:
         opened, where_in = updates.unpack(archive, tmp_path / "dedans")
         assert opened, where_in
         assert (tmp_path / "dedans" / "Greffier.app" / "Contents").is_dir()
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="native macOS ZIP metadata")
+    def test_a_macos_archive_keeps_its_executable_and_links(self, tmp_path):
+        bundle = tmp_path / "Greffier.app"
+        original = bundle / "Contents" / "MacOS" / "Greffier"
+        original.parent.mkdir(parents=True)
+        original.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        original.chmod(0o755)
+        original.with_name("greffier-cli").symlink_to(original.name)
+        archive = tmp_path / "Greffier-macos-intel.zip"
+        subprocess.run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",
+                        bundle, archive], check=True, timeout=30)
+
+        destination = tmp_path / "extrait"
+        opened, reason = updates.unpack(archive, destination, native_bundle=True)
+
+        assert opened, reason
+        extracted = destination / original.relative_to(tmp_path)
+        assert os.access(extracted, os.X_OK)
+        assert extracted.with_name("greffier-cli").is_symlink()
 
     def test_a_tar_gz_opens(self, tmp_path):
         import tarfile
@@ -543,6 +582,81 @@ class TestAnUpdateLosesNothing:
         verdict = updates.Verdict(installed="0.2.0", available="0.3.0")
         pose, trouble = updates.install_from_release(verdict)
         assert not pose and "aucun binaire" in trouble
+
+    def test_release_asset_without_a_digest_is_not_downloaded(self, monkeypatch):
+        fail_to_answer(monkeypatch, AssertionError("missing digest must prevent a download"))
+        verdict = updates.Verdict(installed="0.2.0", available="0.3.0",
+                                  artefact="https://exemple/Greffier-windows.zip",
+                                  artefact_name="Greffier-windows.zip")
+        started, reason = updates.install_from_release(verdict)
+        assert not started and "SHA-256" in reason
+
+    @pytest.mark.parametrize("corrupted", [False, True])
+    @pytest.mark.usefixtures("installed_0_2_0")
+    def test_release_download_checks_the_advertised_digest(self, monkeypatch, tmp_path, corrupted):
+        import zipfile
+
+        bundle = BytesIO()
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.writestr("Greffier/LISEZ-MOI.txt", "version publiée")
+        payload = bundle.getvalue()
+        sha256 = hashlib.sha256(payload).hexdigest()
+        asset = "Greffier-windows.zip"
+        monkeypatch.setattr(updates.platform, "system", lambda: "Windows")
+        answer(monkeypatch, {"tag_name": "v0.3.0", "assets": [{
+            "name": asset, "browser_download_url": f"https://exemple/{asset}",
+            "digest": f"sha256:{sha256}",
+        }]})
+        verdict = updates.check()
+        assert verdict.artefact_sha256 == sha256
+        answer_bytes(monkeypatch, payload + b"inattendu" if corrupted else payload)
+        workshop = tmp_path / "atelier"
+        workshop.mkdir()
+        monkeypatch.setattr(updates.tempfile, "mkdtemp", lambda **_options: workshop)
+
+        ready, where_or_why = updates.install_from_release(verdict)
+
+        if corrupted:
+            assert not ready and "SHA-256" in where_or_why
+            assert not workshop.exists()
+        else:
+            assert ready
+            extracted = workshop / "contenu" / "Greffier" / "LISEZ-MOI.txt"
+            assert extracted.read_text(encoding="utf-8") == "version publiée"
+            assert not (workshop / asset).exists()
+
+    @pytest.mark.parametrize("corrupted", [False, True])
+    def test_appimage_is_verified_and_returned_as_an_executable_file(
+        self, monkeypatch, tmp_path, corrupted,
+    ):
+        active = tmp_path / "installed.AppImage"
+        active.write_bytes(b"version en cours")
+        monkeypatch.setenv("APPIMAGE", str(active))
+        monkeypatch.setattr(updates.platform, "system", lambda: "Linux")
+        payload = b"nouvelle version"
+        asset = updates.APPIMAGE_ASSET
+        verdict = updates.Verdict(
+            installed="0.3.0", available="0.4.0", artefact=f"https://exemple/{asset}",
+            artefact_name=asset, artefact_sha256=hashlib.sha256(payload).hexdigest(),
+        )
+        answer_bytes(monkeypatch, payload + b"alteration" if corrupted else payload)
+        workshop = tmp_path / "atelier"
+        workshop.mkdir()
+        monkeypatch.setattr(updates.tempfile, "mkdtemp", lambda **_options: workshop)
+
+        ready, where_or_why = updates.install_from_release(verdict)
+
+        assert active.read_bytes() == b"version en cours"
+        if corrupted:
+            assert not ready and "SHA-256" in where_or_why
+            assert not workshop.exists()
+        else:
+            staged = workshop / asset
+            assert ready and where_or_why == str(staged)
+            assert staged.read_bytes() == payload
+            if os.name == "posix":
+                assert staged.stat().st_mode & stat.S_IXUSR
+            assert not (workshop / "contenu").exists()
 
 
 class TestTheBundleOfThisProcess:
