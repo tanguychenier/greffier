@@ -485,7 +485,9 @@ class TestTheMeetingsTabOnAKeptMeeting:
         from greffier.wiring import meeting_copies, memory
 
         name = _a_kept_meeting(window)
-        memory(window.config).remember(Trace(identifier=name, decisions=("ancien projet",)))
+        memory(window.config).remember(
+            Trace(identifier=name, title="Recette", decisions=("ancien projet",))
+        )
         questions = []
 
         def confirm(_title, question, *, default):
