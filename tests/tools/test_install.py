@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -588,6 +589,69 @@ class TestTheLanguageOfTheMachine:
 
         assert languages is not None
         assert ("fr", "Français") in languages.LANGUAGES
+
+
+class TestChoosingAMinutesWriter:
+    @staticmethod
+    def _context(module, tmp_path, *, yes=False):
+        return module.Context(SimpleNamespace(yes=yes, check=False,
+                                               models=tmp_path / "models",
+                                               config=tmp_path / "config"))
+
+    @pytest.mark.parametrize("yes", [False, True])
+    def test_claude_is_never_enabled_by_accepting_installation_defaults(
+        self, under, tmp_path, monkeypatch, yes
+    ):
+        from greffier.adapters.configuration import Config
+
+        module = under("Linux")
+        context = self._context(module, tmp_path, yes=yes)
+        asked = []
+
+        def decline(question):
+            asked.append(question)
+            return False
+
+        monkeypatch.setattr(context, "ask", decline)
+        monkeypatch.setattr(module, "data_folder", lambda: tmp_path / "data")
+        monkeypatch.setattr(module.shutil, "which", lambda tool: tool if tool == "claude" else None)
+
+        selected = module.writer_step(context)
+        file = module.configuration_step(context, "faster-whisper", selected)
+
+        assert Config.load(file).minutes.engine == "aucun"
+        if yes:
+            assert asked == []
+        else:
+            assert len(asked) == 1 and "API Anthropic" in asked[0]
+
+    @pytest.mark.parametrize("engine", ["claude", "ollama"])
+    def test_interactive_confirmation_selects_a_writer(
+        self, under, tmp_path, monkeypatch, engine
+    ):
+        module = under("Linux")
+        context = self._context(module, tmp_path)
+        monkeypatch.setattr(context, "ask", lambda _question: True)
+        monkeypatch.setattr(module.shutil, "which", lambda tool: tool if tool == engine else None)
+        monkeypatch.setattr(module, "ollama_models", lambda: ["qwen3:8b"])
+
+        assert module.writer_step(context) == {
+            "moteur": engine, "modele": "qwen3:8b" if engine == "ollama" else ""
+        }
+
+    def test_reinstalling_keeps_an_existing_writer(self, under, tmp_path, monkeypatch):
+        module = under("Linux")
+        context = self._context(module, tmp_path)
+        context.config.mkdir()
+        settings = context.config / "config.toml"
+        contents = '[compte_rendu]\nmoteur = "claude"\nmodele = "haiku"\n'
+        settings.write_text(contents, encoding="utf-8")
+        monkeypatch.setattr(context, "ask", lambda _question: pytest.fail("prompted on reinstall"))
+
+        selected = module.writer_step(context)
+        module.configuration_step(context, "faster-whisper", selected)
+
+        assert settings.read_text(encoding="utf-8") == contents
 
 
 class TestAnEnvironmentInheritedFromBefore:

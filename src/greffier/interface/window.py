@@ -1143,9 +1143,9 @@ class Window:
         ("tr", "Turc"), ("ar", "Arabe"), ("zh", "Chinois"), ("ja", "Japonais"),
     )
     WRITING_ENGINES = (
-        ("claude", "Claude Code : la meilleure synthèse"),
-        ("ollama", "Ollama : tout reste sur ce poste"),
-        ("aucun", "Aucun : s'arrêter à la transcription"),
+        ("aucun", "Aucun : transcription locale"),
+        ("ollama", "Ollama : synthèse locale"),
+        ("claude", "Claude Code : envoi à Anthropic"),
     )
     ATTENDEES = (("", "Déduit de l'enregistrement"),
                     *((str(n), f"{n} personnes") for n in range(2, 13)))
@@ -1190,8 +1190,7 @@ class Window:
         rank += 1
 
         rank = self._block(inside, rank, "Compte Claude",
-                          "C'est lui qui rédige : sans session ouverte, tout marche "
-                          "sauf le compte rendu.")
+                          "Une session est nécessaire si vous choisissez Claude Code.")
         self.account_word = self._text(inside, "", size=11)
         self.account_word.grid(row=rank, column=0, columnspan=2, sticky="w", pady=(0, 5))
         rank += 1
@@ -1219,7 +1218,8 @@ class Window:
         rank += 1
 
         rank = self._block(inside, rank, "Rédaction du compte rendu",
-                          "Qui rédige, avec quel modèle, et à qui le document part.")
+                          "Claude Code envoie les transcriptions à l’API Anthropic. "
+                          "Ollama rédige sur ce poste.")
         self.writer_setting = self._dropdown(inside, rank, "Rédacteur")
         rank += 1
         self.writing_model_setting = self._dropdown(inside, rank, "Modèle")
@@ -2209,9 +2209,10 @@ class Window:
             return
         for warning in getattr(outcome, "warnings", []):
             self._say("note", warning)
-        self.status_line.configure(text=self.says("reunions.compte_rendu_pret"))
+        result = "compte_rendu_pret" if outcome.minutes_written else "transcription_prete"
+        self.status_line.configure(text=self.says(f"reunions.{result}"))
         self._choose(audio.stem)
-        self.tabs.reveal("Conversation")
+        self.tabs.reveal("Réunions" if self.config.minutes.engine == "aucun" else "Conversation")
         self._offer_what_comes_next(audio.stem, outcome)
         self._back_up_quietly()
 
@@ -2310,8 +2311,9 @@ class Window:
                              do_it=do_it, done=done))
 
     def _offer_what_comes_next(self, identifier: str, outcome: Any) -> None:
-        """What the tool asks of its own accord, once the minutes are ready."""
-        self._say("greffier", f"Le compte rendu de « {identifier} » est prêt.")
+        """What the tool offers once the meeting has been transcribed."""
+        if outcome.minutes_written:
+            self._say("greffier", f"Le compte rendu de « {identifier} » est prêt.")
         significant: dict[str, float] = getattr(outcome, "significant_voices", dict)()
         names: dict[str, str] = getattr(outcome, "names", {})
         unnamed = [voice for voice in significant if voice not in names]
@@ -2913,6 +2915,8 @@ class Window:
 
     def _report_resumable_meetings(self) -> None:
         """Says whether a transcribed meeting is still waiting for its minutes."""
+        if self.config.minutes.engine == "aucun":
+            return
         from greffier.application.render import to_resume
 
         try:
@@ -3724,7 +3728,7 @@ class Window:
         self.root.mainloop()
 
     def _first_launch_steps(self) -> list[Any]:
-        """The three things a fresh machine still has to do, as they stand."""
+        """The steps that apply to the current setup."""
         from greffier.adapters import model_files
         from greffier.adapters import system_diagnostic as diagnostic
         from greffier.domain.first_launch import steps
@@ -3734,11 +3738,15 @@ class Window:
                 self.config.paths.models, self.config.transcription.engine
             ) if m.required
         ]
-        signed_in = diagnostic.claude_installed() and diagnostic.claude_account() is not None
+        uses_claude = self.config.minutes.engine == "claude"
+        signed_in = uses_claude and diagnostic.claude_installed() and (
+            diagnostic.claude_account() is not None
+        )
         microphone = bool(self.config.audio.mic) or any(
             key for key, _ in self._settable_mics() if key
         )
-        return steps(models_present, signed_in, microphone)
+        return [step for step in steps(models_present, signed_in, microphone)
+                if uses_claude or step.key != "compte"]
 
     def the_tour(self) -> Any:
         """The guided tour of this window, its stops in the order of a meeting."""
@@ -3826,6 +3834,8 @@ class Window:
 
     def _report_missing_minutes(self) -> None:
         """Says which meetings are still waiting for their minutes."""
+        if self.config.minutes.engine == "aucun":
+            return
         from greffier.domain.meeting import held_on
 
         with contextlib.suppress(OSError, ValueError):

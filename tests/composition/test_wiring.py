@@ -99,6 +99,14 @@ class TestTheLiveModelKeepsUp:
 
 
 class TestWhoWritesTheMinutes:
+    def test_no_writer_or_meeting_brain_is_built_by_default(self, config):
+        config.transcription.engine = "whisper.cpp"
+        assert wiring.wire_up(config).writer is None
+        assert wiring.writer(config) is None
+        assert wiring.assistant(config) is None
+        assert wiring.mapper(config) is None
+        assert wiring.spoken_brain(config, "") is None
+
     def test_ollama_keeps_everything_on_the_machine(self, config):
         config.minutes.engine = "ollama"
         assert type(wiring.writer(config)).__name__ == "OllamaWriter"
@@ -244,6 +252,7 @@ class TestTheConnectedAccountsReachTheModel:
         self, config, tmp_path, monkeypatch
     ):
         self._connected(tmp_path, monkeypatch)
+        config.minutes.engine = "claude"
         spoken = wiring.spoken_brain(config, "G. ")
         written = wiring.assistant(config)
         for brain in (spoken, written):

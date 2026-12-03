@@ -219,7 +219,7 @@ class Minutes(BaseModel):
 
     # claude | ollama | aucun
     engine: str = Field(
-        default="claude",
+        default="aucun",
         validation_alias=AliasChoices("engine", "moteur"),
     )
     language: str = Field(default="", validation_alias=AliasChoices("language", "langue"))

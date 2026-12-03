@@ -12,7 +12,7 @@ from greffier.wiring import assistant, writer
 
 
 def config(assistant=None, minutes_text=None, **conversation) -> Config:
-    settings = Config()
+    settings = Config(minutes={"engine": "claude"})
     for key, value in conversation.items():
         setattr(settings.conversation, key, value)
     for key, value in (assistant or {}).items():

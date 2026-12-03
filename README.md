@@ -3,8 +3,8 @@
 Records a meeting, works out who is speaking, and writes the minutes.
 Transcription and voice recognition run **locally**, on macOS, Linux and
 Windows, on the graphics card where there is one, on the processor otherwise.
-Only the writing of the minutes can leave the machine, and only if you want it
-to: `ollama` keeps that here as well.
+Transcription stays local by default. Choose a provider to enable generated
+minutes. Ollama runs locally, while Claude Code sends the transcript to Anthropic.
 
 > A *greffier* is a court clerk: he attends the session, notes who said what,
 > and produces the record.
@@ -118,14 +118,13 @@ in its PATH, and writes a menu entry: `greffier` answers in any terminal, and
 the window is found by typing its name. On Windows the command stays in the
 environment, whose folder the installer prints.
 
-It then moves on to the **configuration assistant**, which asks the questions
-that matter and writes a valid `.env`:
+At the end of an interactive installation you can start the **configuration
+assistant**, which writes a valid `.env`:
 
 - what the machine can do (memory, compute, microphone, system sound capture)
   and **which model it can run without suffering**;
-- who writes: is the command-line assistant installed, and **is the session
-  open**? Without that, the failure would only surface after an hour of
-  transcription;
+- who writes the minutes, if anyone. If you choose Claude Code, Greffier checks
+  that it is installed and signed in;
 - where the minutes arrive: by mail (Outlook already authenticated, otherwise
   SMTP, with the password kept out of the file) or simply in a folder;
 - the vocabulary of your meetings, which also serves as a list of words never
@@ -227,30 +226,28 @@ peripherique = "auto"   # auto | cuda | cpu
 
 ### Writing the minutes
 
-**A command-line assistant by default.** Telling a decision from a hypothesis,
-attaching a position to a person, flagging what the transcription lost rather
-than filling it in: that is out of reach of models that run on a laptop. It is
-the **only link in the chain that leaves the machine** (the transcription goes
-to a remote API) and it is a deliberate choice.
+Recording, transcription and voice recognition run locally. A new installation,
+including `tools/install.py --oui`, starts with no writer selected. For a local
+recap of a transcribed meeting, choose **Réunions → Relevé local** or run
+`greffier releve`.
 
-To let nothing out at all, **Ollama** replaces it without changing anything
-else, at the price of a coarser summary:
+To enable generated minutes, choose a writer in **Réglages** or run
+`greffier configurer`:
+
+- **Ollama** writes the minutes on your computer. An installed model is required.
+- **Claude Code** sends the transcript to Anthropic for writing. A Claude Code
+  session on the same computer does not activate this setting. Greffier uses
+  `opus` unless you choose another model in **Réglages** or set
+  `GREFFIER_MINUTES__MODEL`.
+
+You can choose a writer for a single command:
 
 ```sh
 GREFFIER_MINUTES__ENGINE=ollama greffier traiter reunion.wav
 ```
 
-The assistant writes with the **second model in the range**, not the first. That
-is a choice, not a limitation put up with: writing from a transcription that is
-already split and attributed is summarising work, not long reasoning. The top of
-the range produces the same document while eating through a quota far faster:
-one meeting a day is enough to feel it. The model is requested **explicitly** at
-call time, so that the minutes do not change author according to the machine's
-personal setting. It can be changed in the Settings tab, or through
-`GREFFIER_MINUTES__MODEL`.
-
-With neither one nor the other, transcription and voice identification still
-work; only the minutes are missing.
+Existing configurations with a writer set keep that choice. Without a writer
+setting, Greffier transcribes locally and leaves generated minutes disabled.
 
 #### Reviewing a transcript without a model
 
@@ -301,7 +298,7 @@ stay in the file: they are lists, and a form would truncate them.
 
 | Variable | Role |
 |---|---|
-| `GREFFIER_MINUTES__ENGINE` | `claude`, `ollama` or `aucun` |
+| `GREFFIER_MINUTES__ENGINE` | `aucun` (default), `ollama` or `claude` |
 | `GREFFIER_MINUTES__MODEL` | the writer's model, the second of the range by default |
 | `GREFFIER_MINUTES__RECIPIENT` | who to send the minutes to |
 | `GREFFIER_TRANSCRIPTION__LANGUAGE` | two-letter code; **left empty, the model works it out itself** |

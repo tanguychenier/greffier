@@ -254,6 +254,7 @@ class TestWhatAProcessedMeetingTellsOnScreen:
         window._processing_done(outcome.audio, outcome, None)
         window.root.update()
         assert "Ton micro est resté muet" in window.thread.get("1.0", "end")
+        assert window.status_line.cget("text") == window.says("reunions.transcription_prete")
 
     def test_voices_without_a_name_are_offered_for_naming(self, window) -> None:
         from greffier.application.process import Outcome
@@ -758,6 +759,8 @@ class TestTheFirstLaunchTakesYouByTheHand:
     def _machine(self, monkeypatch, window, models=False, account=False, mic=False):
         from greffier.adapters import model_files
         from greffier.adapters import system_diagnostic as diagnostic
+
+        window.config.minutes.engine = "claude"
 
         class Missing:
             required = True

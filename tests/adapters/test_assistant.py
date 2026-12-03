@@ -1,9 +1,22 @@
 """The first-configuration assistant, with simulated answers."""
 
 import json
+import os
+
+import pytest
 
 from greffier.adapters import assistant_terminal as assistant
 from greffier.adapters import system_diagnostic as diagnostic
+
+
+@pytest.fixture(autouse=True)
+def isolated_configuration(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
+    for key in list(os.environ):
+        if key.startswith("GREFFIER_"):
+            monkeypatch.delenv(key)
 
 
 class ScriptedDialogue:
@@ -112,10 +125,11 @@ class TestWhoWritesTheMinutes:
     def test_a_missing_writer_is_offered_for_installation(self, monkeypatch):
         monkeypatch.setattr(diagnostic, "claude_installed", lambda: False)
         monkeypatch.setattr(diagnostic, "claude_signed_in", lambda: False)
-        simulated = ScriptedDialogue(confirmations=[False], choice=["aucun"])
+        simulated = ScriptedDialogue(choice=["claude"])
         answers = assistant.Answers()
         assistant.writer_step(simulated.dialogue(), state(), answers)
         assert any("install" in action for action in answers.to_do)
+        assert answers.installations == []
 
     def test_a_writer_installed_but_not_signed_in_is_flagged(self, monkeypatch):
         """Without this check the failure would come after an hour of transcription, at
@@ -129,13 +143,28 @@ class TestWhoWritesTheMinutes:
         assert "aucune session" in simulated.everything_said
         assert any("claude" in action for action in answers.to_do)
 
-    def test_a_ready_writer_is_chosen_by_default(self, monkeypatch):
+    def test_a_ready_claude_session_does_not_activate_the_writer(self, monkeypatch):
         monkeypatch.setattr(diagnostic, "claude_installed", lambda: True)
         monkeypatch.setattr(diagnostic, "claude_signed_in", lambda: True)
         simulated = ScriptedDialogue()
         answers = assistant.Answers()
         assistant.writer_step(simulated.dialogue(), state(), answers)
-        assert answers.values["GREFFIER_MINUTES__ENGINE"] == "claude"
+        assert answers.values["GREFFIER_MINUTES__ENGINE"] == "aucun"
+        assert not answers.to_do
+        assert not answers.installations
+
+    @pytest.mark.parametrize(("engine", "model"), [("claude", "claude-custom"),
+                                                   ("ollama", "a-local-model")])
+    def test_an_existing_writer_and_model_remain_selected(self, monkeypatch, engine, model):
+        monkeypatch.setenv("GREFFIER_MINUTES__ENGINE", engine)
+        monkeypatch.setenv("GREFFIER_MINUTES__MODEL", model)
+        monkeypatch.setattr(diagnostic, "claude_installed", lambda: True)
+        monkeypatch.setattr(diagnostic, "claude_signed_in", lambda: True)
+        monkeypatch.setattr(assistant, "available_models", lambda: ["qwen3:8b"])
+        answers = assistant.Answers()
+        assistant.writer_step(ScriptedDialogue().dialogue(), state(), answers)
+        assert answers.values["GREFFIER_MINUTES__ENGINE"] == engine
+        assert answers.values["GREFFIER_MINUTES__MODEL"] == model
 
     def test_the_model_is_asked_for_and_defaults_to_opus(self, monkeypatch):
         """The second of the range, not the first: writing up from an already attributed
@@ -144,7 +173,7 @@ class TestWhoWritesTheMinutes:
         """
         monkeypatch.setattr(diagnostic, "claude_installed", lambda: True)
         monkeypatch.setattr(diagnostic, "claude_signed_in", lambda: True)
-        simulated = ScriptedDialogue()
+        simulated = ScriptedDialogue(choice=["claude"])
         answers = assistant.Answers()
         assistant.writer_step(simulated.dialogue(), state(), answers)
         assert answers.values["GREFFIER_MINUTES__MODEL"] == "opus"
@@ -227,7 +256,7 @@ class TestTheWholeWalkthrough:
             answers=["josiane@exemple.fr", "Copernic, OASIS"],
         )
         answers = assistant.run_chain(simulated.dialogue(), state())
-        assert answers.values["GREFFIER_MINUTES__ENGINE"] == "claude"
+        assert answers.values["GREFFIER_MINUTES__ENGINE"] == "aucun"
         assert answers.values["GREFFIER_MINUTES__RECIPIENT"] == "josiane@exemple.fr"
         assert answers.values["GREFFIER_TRANSCRIPTION__ENGINE"] == "whisper.cpp"
         assert "Copernic" in answers.values["GREFFIER_SPEAKERS__NOT_FIRST_NAMES"]

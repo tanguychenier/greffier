@@ -157,6 +157,32 @@ class TestTheVoicesOfAMeeting:
 
 
 class TestWritingTheMinutesAgain:
+    @pytest.mark.parametrize("writer_selected", [False, True])
+    def test_claude_receives_the_transcript_only_when_configured(
+        self, machine, monkeypatch, writer_selected
+    ):
+        from greffier.adapters.writer_claude import ClaudeWriter
+
+        settings, data = machine
+        text = settings.read_text(encoding="utf-8").split("[compte_rendu]", 1)[0]
+        if writer_selected:
+            text += '[compte_rendu]\nmoteur = "claude"\n'
+        settings.write_text(text, encoding="utf-8")
+        name = a_meeting(data)
+        writer = FakeWriter("# Compte rendu\n\n- Recette jeudi.")
+        monkeypatch.setattr(ClaudeWriter, "write_up", lambda _self, text: writer.write_up(text))
+
+        answered = _run(settings, "rediger", name)
+
+        if writer_selected:
+            assert answered.exit_code == 0, _out(answered)
+            assert "On décale la recette à jeudi" in writer.asked[0]
+        else:
+            assert answered.exit_code == 1, _out(answered)
+            assert "greffier releve" in _out(answered)
+            assert writer.asked == []
+            assert not (data / "comptes-rendus" / f"{name}.md").exists()
+
     def test_without_a_writer_it_says_so(self, machine):
         settings, data = machine
         name = a_meeting(data)

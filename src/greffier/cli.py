@@ -23,7 +23,7 @@ from greffier.adapters.notifications import SystemNotifier
 from greffier.adapters.voice_bank_files import FileVoiceBank
 from greffier.application import tidy as ranger_module
 from greffier.application.name_voice import VoiceToName, extract_audio, voices_to_name
-from greffier.application.process import ChainStopped
+from greffier.application.process import ChainStopped, Outcome
 from greffier.application.render import regenerate_minutes
 from greffier.domain.minutes import title
 from greffier.locations import config_folder
@@ -311,8 +311,14 @@ def process(
     if missing_names and not _ask_for_names(config, audio.stem):
         typer.echo(f"\nPour nommer les voix : greffier voix {audio.stem}")
 
+    _report_minutes(outcome, config)
+
+
+def _report_minutes(outcome: Outcome, config: Config) -> None:
     if outcome.minutes_written:
         typer.echo(f"Compte rendu  : {outcome.minutes_written}")
+    elif outcome.master_file and config.minutes.engine == "aucun":
+        typer.echo("Relevé local  : greffier releve")
     if outcome.sent:
         typer.secho("Envoyé par mail.", fg=typer.colors.GREEN)
 
@@ -2333,7 +2339,7 @@ def write_up(
     engine = writer(config)
     if engine is None:
         typer.secho(
-            "Aucun rédacteur configuré : « compte_rendu.moteur » vaut « aucun ».",
+            "Aucun rédacteur configuré. « greffier releve » utilise la transcription en local.",
             fg=typer.colors.RED, err=True,
         )
         raise typer.Exit(1)
