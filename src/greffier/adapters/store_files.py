@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from greffier.domain.meeting import Join, StoredMeeting, held_on
 from greffier.domain.models import Source, Span, SpeakerTurn, Utterance
@@ -73,16 +75,26 @@ class FileStore:
                 f"Réunion « {identifier} » inconnue. « greffier reunions » les liste."
             )
         content = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            return self._decode(content, path)
+        except (AttributeError, KeyError, OverflowError, TypeError) as trouble:
+            raise ValueError(f"La réunion « {identifier} » est illisible.") from trouble
+
+    def _decode(self, content: dict[str, Any], path: Path) -> StoredMeeting:
         if content.get("format", 0) > FORMAT:
             raise ValueError(
                 f"{path} vient d'une version plus récente de Greffier (format "
                 f"{content['format']}, connu jusqu'à {FORMAT})."
             )
+        subject = content.get("sujet", "")
+        names = content.get("noms", {})
+        if not isinstance(subject, str) or not isinstance(names, dict):
+            raise ValueError(f"Le titre ou les noms de la réunion « {path.stem} » sont illisibles.")
         return StoredMeeting(
             identifier=content["identifiant"],
             audio=Path(content["audio"]),
             processed_at=datetime.fromisoformat(content["traitee_le"]),
-            subject=content.get("sujet", ""),
+            subject=subject,
             started_at=(
                 datetime.fromisoformat(content["commencee_le"])
                 if content.get("commencee_le") else None
@@ -92,7 +104,7 @@ class FileStore:
                 if content.get("terminee_le") else None
             ),
             duration=content["duree"],
-            names=content.get("noms", {}),
+            names=names,
             propositions=content.get("propositions", {}),
             warnings=content.get("avertissements", []),
             hardware_events=content.get("evenements_materiel", []),
@@ -114,12 +126,7 @@ class FileStore:
                              Source(t.get("source", "inconnue")))
                 for t in content.get("tours", [])
             ],
-            utterances=[
-                Utterance(Span(r["debut"], r["fin"]), r["texte"], r.get("voix"),
-                         Source(r.get("source", "inconnue")),
-                         confidence=r.get("confiance"))
-                for r in content.get("repliques", [])
-            ],
+            utterances=[_utterance(r) for r in content.get("repliques", [])],
         )
 
     def list_(self) -> list[str]:
@@ -130,7 +137,11 @@ class FileStore:
         def recency(file: Path) -> tuple[int, tuple[int, ...], float]:
             held = held_on(file.stem)
             if held is None:
-                return (0, (0, 0, 0, 0, 0), file.stat().st_mtime)
+                try:
+                    modified = file.stat().st_mtime
+                except FileNotFoundError:
+                    modified = 0.0
+                return (0, (0, 0, 0, 0, 0), modified)
             return (1, held, 0.0)
 
         return [f.stem for f in sorted(self.folder.glob("*.json"),
@@ -147,3 +158,14 @@ class FileStore:
     def latest(self) -> StoredMeeting | None:
         identifiers = self.list_()
         return self.read(identifiers[0]) if identifiers else None
+
+
+def _utterance(content: dict[str, Any]) -> Utterance:
+    span = Span(content["debut"], content["fin"])
+    text = content["texte"]
+    voice = content.get("voix")
+    if (not isinstance(text, str) or (voice is not None and not isinstance(voice, str))
+            or not math.isfinite(span.start) or not math.isfinite(span.end)):
+        raise ValueError("Un passage de la transcription est illisible.")
+    return Utterance(span, text, voice, Source(content.get("source", "inconnue")),
+                     confidence=content.get("confiance"))

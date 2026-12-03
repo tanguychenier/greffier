@@ -82,6 +82,25 @@ def minutes_for(data, name, text="# Compte rendu : recette\n\n## Décisions\n\n-
     return folder / f"{name}.md"
 
 
+def test_search_finds_the_saved_title_and_transcript_without_models(machine):
+    settings, data = machine
+    name = a_meeting(data)
+    minutes_for(data, name, "# Compte rendu : Comité qualité\n")
+
+    title_match = _run(settings, "rechercher", "comite QUALITE")
+    assert title_match.exit_code == 0, _out(title_match)
+    assert f"{name} — Comité qualité [titre]" in title_match.stdout
+
+    passage_match = _run(settings, "rechercher", "DECALE jeudi", "--limite", "1")
+    assert passage_match.exit_code == 0, _out(passage_match)
+    assert f"{name} — Comité qualité [0:00]" in passage_match.stdout
+    assert "On décale la recette à jeudi." in passage_match.stdout
+
+    bad_query = _run(settings, "rechercher", "…")
+    assert bad_query.exit_code == 2
+    assert "au moins un mot" in _out(bad_query)
+
+
 class FakeWriter:
     def __init__(self, answer):
         self.answer = answer

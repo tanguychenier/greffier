@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import contextlib
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from greffier.domain.meeting import StoredMeeting
 
 
 def clock(seconds: float) -> str:
@@ -20,7 +24,7 @@ def readable_subject(identifier: str, minutes: Path, subject: str = "") -> str:
     if subject.strip():
         return subject.strip()
     if minutes.exists():
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, UnicodeError):
             from greffier.domain.minutes import title as extract_title
 
             title = extract_title(minutes.read_text(encoding="utf-8"), "")
@@ -28,6 +32,11 @@ def readable_subject(identifier: str, minutes: Path, subject: str = "") -> str:
                 without_prefix = title.split(":", 1)[-1].strip() if ":" in title else title
                 return without_prefix or title
     return identifier
+
+def meeting_title(meeting: StoredMeeting, minutes: Path) -> str:
+    """The title as it appears in the meeting list."""
+    return readable_subject(meeting.identifier, minutes / f"{meeting.identifier}.md",
+                            meeting.subject)
 
 MAXIMUM_STRETCH = 1.25
 

@@ -466,6 +466,7 @@ greffier statut                        # where we are
 greffier arreter                       # stops, transcribes, identifies, writes
 
 greffier reunions                      # what has already been processed
+greffier rechercher "budget révisé"     # find the meeting, speaker and timestamp
 greffier voix                          # the voices of the last meeting
 greffier voix --ecouter 3              # pull ten seconds out of it
 greffier voix --nommer 3 --nom Josiane # name it: recognised from then on
@@ -511,6 +512,9 @@ systems**: Tkinter comes with Python, there is nothing to install.
 - **Start, pause, finish.** The pause earns its keep: an interruption must not
   force the session closed, or the processing starts and a second meeting has to
   be held, with two sets of minutes at the end.
+- **Réunions ▸ Rechercher** finds words in saved meeting titles and transcripts
+  on this computer. All words must occur in the same title or passage. Search
+  ignores accents and case and shows who spoke and when for each passage.
 - **`Toi` / `Les autres` level meters**, to check that the microphone is picking
   up *before* the meeting rather than an hour too late, and who is speaking
   right now. Provenance is enough to say: the microphone on one side, the system
