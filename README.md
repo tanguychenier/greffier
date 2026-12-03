@@ -481,6 +481,7 @@ greffier rejouer reunion.wav           # plays a recording as the microphone wou
 
 greffier exporter --format srt         # subtitles for a player or an editing suite
 greffier exporter --format csv         # one line per turn, for a spreadsheet
+greffier exporter --format html        # printable meeting report for a browser
 
 greffier montage                       # the notable passages, real voices
 greffier lire                          # the minutes read aloud
@@ -488,6 +489,13 @@ greffier tickets                       # the decided actions, ready to open
 greffier tickets --creer recherche     # ... and opened on that source, one yes each
 greffier archiver                      # compresses processed recordings
 ```
+
+The HTML meeting report includes the saved minutes, when available, and the
+timestamped transcript with speaker labels. It opens offline in a browser and
+can be printed to PDF. Choose **Réunions → Exporter… → Rapport de réunion HTML**
+in the window, or use `greffier exporter --format html --vers reunion.html`.
+The report contains text, including speaker names when assigned. Recordings
+and voiceprints stay separate.
 
 ### The window
 

@@ -2061,29 +2061,33 @@ def forget(
 def export(
     meeting: str = typer.Argument(None, help="Réunion (défaut : la dernière)"),
     shape: str = typer.Option(
-        "srt", "--format", help="srt, vtt ou csv",
+        "srt", "--format", help="srt, vtt, csv ou html",
     ),
     to: Path = typer.Option(
         None, "--vers", help="Fichier à écrire (défaut : à côté des transcriptions)"
     ),
     config_file: Path = typer.Option(None, "--config", help="Fichier de configuration"),
 ) -> None:
-    """Écrit la transcription dans un format que d'autres outils lisent.
+    """Exporte la transcription ou un dossier de réunion.
 
-    Trois formats, pour trois outils : « srt » pour un lecteur vidéo ou un banc
+    « srt » pour un lecteur vidéo ou un banc
     de montage, « vtt » pour un navigateur, « csv » pour un tableur, une ligne
     par tour de parole avec ses temps, de quoi compter qui a parlé combien.
+    « html » réunit le compte rendu enregistré et la transcription horodatée
+    dans un document lisible et imprimable hors ligne.
 
     Les sous-titres sont découpés comme des sous-titres : deux lignes de
     quarante-deux caractères au plus, la durée du tour partagée entre les blocs.
     """
+    from greffier.adapters import meeting_report
     from greffier.domain import export as formats
 
     config = Config.load(config_file)
     identifier = _targeted_meeting(config, meeting)
-    if shape not in formats.FORMATS:
+    available = (*formats.FORMATS, meeting_report.FORMAT)
+    if shape not in available:
         typer.secho(f"✗ format inconnu : {shape} "
-                    f"(connus : {', '.join(formats.FORMATS)})",
+                    f"(connus : {', '.join(available)})",
                     fg=typer.colors.RED, err=True)
         raise typer.Exit(1)
     try:
@@ -2092,12 +2096,18 @@ def export(
         typer.secho(f"✗ {trouble}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from trouble
 
-    text = formats.rendered(shape, kept_one.utterances, kept_one.names)
     target = to or config.paths.transcripts / f"{identifier}.{shape}"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # The French spreadsheet only reads a CSV's UTF-8 when it carries its
-    # byte order mark: without it « réunion » opens as « rÃ©union ».
-    target.write_text(text, encoding="utf-8-sig" if shape == "csv" else "utf-8")
+    try:
+        if shape == meeting_report.FORMAT:
+            meeting_report.write_report(target, kept_one, config.paths.minutes_folder)
+        else:
+            text = formats.rendered(shape, kept_one.utterances, kept_one.names)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # A byte order mark lets French spreadsheet software detect UTF-8.
+            target.write_text(text, encoding="utf-8-sig" if shape == "csv" else "utf-8")
+    except (OSError, UnicodeError) as trouble:
+        typer.secho(f"✗ Export impossible : {trouble}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from trouble
     typer.secho(
         f"✓ {target} ({len(kept_one.utterances)} tour(s) de parole)",
         fg=typer.colors.GREEN,

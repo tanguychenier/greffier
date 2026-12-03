@@ -2925,12 +2925,11 @@ class Window:
         self.status_line.configure(text=f"La voix {voice} n'a plus de nom.")
 
     def _export_selection(self) -> None:
-        """Writes the transcript in a shape another tool can open.
+        """Exports the transcript or a portable meeting report.
 
-        The format is not asked for in a box of its own: the save dialogue
-        already asks for a name, and the extension chosen there says which of
-        the three is wanted -- one gesture instead of two.
+        The file extension chosen in the save dialogue selects the format.
         """
+        from greffier.adapters import meeting_report
         from greffier.domain import export as formats
 
         identifier = self._selection()
@@ -2946,12 +2945,13 @@ class Window:
             asking.tell("Greffier", "Cette réunion n'a pas encore été transcrite.")
             return
         target = asking.where_to_save(
-            "Exporter la transcription",
+            self.says("reunions.exporter_reunion"),
             initialfile=f"{identifier}.srt",
             filetypes=(
                 ("Sous-titres SRT", "*.srt"),
                 ("Sous-titres WebVTT", "*.vtt"),
                 ("Tableur CSV", "*.csv"),
+                (self.says("reunions.format_rapport"), f"*.{meeting_report.FORMAT}"),
             ),
             parent=self.root,
         )
@@ -2959,16 +2959,20 @@ class Window:
             return
         path = Path(target)
         shape = path.suffix.lstrip(".").lower() or "srt"
-        if shape not in formats.FORMATS:
+        available = (*formats.FORMATS, meeting_report.FORMAT)
+        if shape not in available:
             asking.complain("Greffier", f"« {path.suffix} » n'est pas un format "
-                                         f"connu : {', '.join(formats.FORMATS)}.")
+                                         f"connu : {', '.join(available)}.")
             return
         try:
-            path.write_text(
-                formats.rendered(shape, kept_one.utterances, kept_one.names),
-                encoding="utf-8-sig" if shape == "csv" else "utf-8",
-            )
-        except OSError as trouble:
+            if shape == meeting_report.FORMAT:
+                meeting_report.write_report(path, kept_one, self.config.paths.minutes_folder)
+            else:
+                path.write_text(
+                    formats.rendered(shape, kept_one.utterances, kept_one.names),
+                    encoding="utf-8-sig" if shape == "csv" else "utf-8",
+                )
+        except (OSError, UnicodeError) as trouble:
             asking.complain("Greffier", f"Écriture impossible : {trouble}")
             return
         self.status_line.configure(

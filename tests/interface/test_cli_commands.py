@@ -379,6 +379,22 @@ class TestHandingTheTranscriptToAnotherTool:
              "--vers", str(elsewhere))
         assert elsewhere.read_text().startswith("WEBVTT")
 
+    def test_html_report_shares_saved_minutes_and_transcript(self, machine, tmp_path):
+        settings, data = machine
+        self._a_transcribed_meeting(data)
+        minutes = data / "comptes-rendus"
+        minutes.mkdir(exist_ok=True)
+        (minutes / "2026-09-10_point.md").write_text(
+            "# Point recette\n\n## Décisions\n\n- Livrer jeudi.\n", encoding="utf-8"
+        )
+        target = tmp_path / "partage" / "recette.html"
+        answered = _run(settings, "exporter", "--format", "html", "--vers", str(target))
+        assert answered.exit_code == 0, answered.output
+        report = target.read_text(encoding="utf-8")
+        assert "<h1>Point recette</h1>" in report
+        assert "Livrer jeudi." in report
+        assert "<time>00:00:01</time> <strong>Sophie</strong>" in report
+
     def test_a_format_nobody_has_is_refused_by_name(self, machine):
         settings, data = machine
         self._a_transcribed_meeting(data)

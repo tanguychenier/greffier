@@ -8,6 +8,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
+from functools import partial
 
 from greffier.domain.texts import short_voiceprint
 
@@ -61,12 +62,14 @@ def _cell_style(content: str, rank: int) -> str:
         return "td_absent"
     return "td_premiere" if rank == 0 else "td"
 
-def _as_line(text: str) -> str:
+def _as_line(text: str, *, links: bool = True) -> str:
     """Escapes the text, then renders bold, italic and code."""
     output = html.escape(text, quote=False)
     output = _CODE.sub(lambda m: _tag("code", m.group(1)), output)
     output = _BOLD.sub(r"<strong>\1</strong>", output)
     output = _ITALIC.sub(r"<em>\1</em>", output)
+    if not links:
+        return output
     return _LINK.sub(
         lambda m: f'<a href="{m.group(2)}" style="color:#2c5aa0">{m.group(1)}</a>', output
     )
@@ -109,10 +112,11 @@ def _summary(minutes: str) -> str:
 def _cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
-def as_html(markdown: str) -> str:
+def as_html(markdown: str, *, links: bool = True) -> str:
     """Converts the minutes into an HTML fragment, styles included."""
     lines = markdown.splitlines()
     output: list[str] = []
+    render_line = partial(_as_line, links=links)
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -127,7 +131,7 @@ def as_html(markdown: str) -> str:
             name = f"h{min(level, 3)}"
             text = bare.lstrip("#").strip()
             anchor = f' id="{_anchor(text)}"' if level == 2 else ""
-            output.append(_tag(name, _as_line(text), anchor))
+            output.append(_tag(name, render_line(text), anchor))
             i += 1
             continue
 
@@ -143,11 +147,11 @@ def as_html(markdown: str) -> str:
             while i < len(lines) and "|" in lines[i]:
                 corps.append(_cells(lines[i]))
                 i += 1
-            head = "".join(_tag("th", _as_line(c)) for c in headers)
+            head = "".join(_tag("th", render_line(c)) for c in headers)
             ranks = "".join(
                 "<tr>"
                 + "".join(
-                    _tag(_cell_style(c, rank), _as_line(c), name="td")
+                    _tag(_cell_style(c, rank), render_line(c), name="td")
                     for rank, c in enumerate(r)
                 )
                 + "</tr>"
@@ -161,7 +165,7 @@ def as_html(markdown: str) -> str:
             while i < len(lines) and lines[i].strip().startswith((">", "&gt;")):
                 block.append(lines[i].strip().lstrip(">").strip())
                 i += 1
-            output.append(_tag("blockquote", _as_line(" ".join(block))))
+            output.append(_tag("blockquote", render_line(" ".join(block))))
             continue
 
         if re.match(r"^[-*+]\s+", bare) or re.match(r"^\d+[.)]\s+", bare):
@@ -177,7 +181,7 @@ def as_html(markdown: str) -> str:
                     i += 1
                 else:
                     break
-            content = "".join(_tag("li", _as_line(t)) for t in items)
+            content = "".join(_tag("li", render_line(t)) for t in items)
             output.append(_tag("ol" if ordered_one else "ul", content))
             continue
 
@@ -187,7 +191,7 @@ def as_html(markdown: str) -> str:
             block.append(lines[i].strip())
             i += 1
         if block:
-            output.append(_tag("p", _as_line(" ".join(block))))
+            output.append(_tag("p", render_line(" ".join(block))))
         else:
             i += 1
 
