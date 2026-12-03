@@ -11,6 +11,7 @@ import sys
 import time
 import wave
 from itertools import pairwise
+from pathlib import Path
 
 import pytest
 
@@ -111,3 +112,24 @@ def test_a_recording_does_not_overwrite_an_existing_windows_destination(tmp_path
 def test_reading_process_liveness_works_without_signalling_it():
     assert audio_windows.process_alive(os.getpid())
     assert not audio_windows.process_alive(None)
+
+
+@pytest.mark.parametrize("found", [(), ("ffmpeg",), ("ffprobe",), ("ffmpeg", "ffprobe")])
+def test_audio_requirements_check_each_tool_separately(monkeypatch, found):
+    monkeypatch.setattr(shutil, "which", lambda tool: f"/bin/{tool}" if tool in found else None)
+    assert audio_windows.missing_tools() == tuple(
+        tool for tool in ("ffmpeg", "ffprobe") if tool not in found
+    )
+
+
+def test_packaged_help_and_dialog_offer_the_same_manual_steps():
+    root = Path(__file__).resolve().parents[2]
+    manual = (root / "tools/LISEZ-MOI-Windows.txt").read_text(encoding="utf-8")
+    release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    help_text = audio_windows.setup_help(("ffprobe",))
+    for instruction in (audio_windows.INSTALL_COMMAND, audio_windows.DOWNLOAD_PAGE,
+                        "ffmpeg -version", "ffprobe -version"):
+        assert instruction in manual and instruction in help_text
+    assert "ffprobe.exe" in help_text
+    assert "ffmpeg.exe" not in help_text
+    assert r"Copy-Item tools\LISEZ-MOI-Windows.txt dist\Greffier\LISEZ-MOI.txt" in release

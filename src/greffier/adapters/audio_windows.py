@@ -14,10 +14,31 @@ from pathlib import Path
 from greffier.locations import data_folder
 
 WORKER_SWITCH = "--audio-worker"
+INSTALL_COMMAND = "winget install --id Gyan.FFmpeg --exact --source winget"
+DOWNLOAD_PAGE = "https://ffmpeg.org/download.html#build-windows"
 _START_TIMEOUT = 15.0
 _FINISH_TIMEOUT = 15.0
 _POLL_SECONDS = 0.05
 _WORKERS: dict[int, subprocess.Popen[bytes]] = {}
+
+
+def missing_tools() -> tuple[str, ...]:
+    """The external commands needed to record and inspect audio on Windows."""
+    return tuple(tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None)
+
+
+def setup_help(missing: tuple[str, ...]) -> str:
+    names = ", ".join(f"{name}.exe" for name in missing)
+    return (
+        f"Outils audio introuvables dans le PATH : {names}.\n\n"
+        "Ouvrez PowerShell et lancez cette commande si WinGet est disponible :\n\n"
+        f"{INSTALL_COMMAND}\n\n"
+        "Sinon, choisissez un paquet Windows contenant les deux outils ici :\n"
+        f"{DOWNLOAD_PAGE}\n"
+        "Les étapes figurent dans LISEZ-MOI.txt, à côté de Greffier.exe.\n\n"
+        "Après installation, vérifiez « ffmpeg -version » et « ffprobe -version » "
+        "dans un nouveau PowerShell, puis relancez Greffier."
+    )
 
 
 def _control_root() -> Path:

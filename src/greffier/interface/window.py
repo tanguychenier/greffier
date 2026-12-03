@@ -259,6 +259,8 @@ class Window:
         self.status_line.grid(row=2, column=0, sticky="ew", pady=(14, 0))
         self._report_resumable_meetings()
         self._report_a_newer_bundle()
+        if self._missing_windows_audio_tools():
+            self.status_line.configure(text="Outils audio manquants · Réglages → Aide FFmpeg")
         # Both of those write a line in the window. The next one opens a box,
         # and a box opened from here is a question asked before there is
         # anything behind it to make sense of the question: on a machine with
@@ -1562,8 +1564,40 @@ class Window:
         self.loopback_setting: Listing | None = None
         if platform.system() == "Windows":
             self.loopback_setting = self._dropdown(parent, rank + 1, "Son du PC")
-            return rank + 2
+            Button(parent, "Aide FFmpeg", self._show_windows_audio_help,
+                   self.colours, width=164, height=32).grid(
+                       row=rank + 2, column=1, sticky="w", pady=3,
+                   )
+            return rank + 3
         return rank + 1
+
+    def _missing_windows_audio_tools(self) -> tuple[str, ...]:
+        if platform.system() != "Windows":
+            return ()
+        from greffier.adapters.audio_windows import missing_tools
+
+        return missing_tools()
+
+    def _show_windows_audio_help(self) -> None:
+        from greffier.adapters.audio_windows import INSTALL_COMMAND, setup_help
+
+        missing = self._missing_windows_audio_tools()
+        if not missing:
+            asking.tell("Outils audio", "ffmpeg et ffprobe sont disponibles.")
+            return
+        if asking.ask_yes_no(
+            "Outils audio Windows", setup_help(missing) + "\n\nCopier la commande WinGet ?",
+            default="no",
+        ):
+            self.root.clipboard_clear()
+            self.root.clipboard_append(INSTALL_COMMAND)
+
+    def _audio_tools_ready(self, *, need_ffprobe: bool = True) -> bool:
+        missing = self._missing_windows_audio_tools()
+        if missing and (need_ffprobe or "ffmpeg" in missing):
+            self._show_windows_audio_help()
+            return False
+        return True
 
     def _entry(self, parent: tk.Frame, rank: int, caption: str, width: int) -> tk.Entry:
         self._text(parent, caption, size=11, pale=True).grid(
@@ -1996,6 +2030,8 @@ class Window:
         from greffier.cli import _prepare_capture
         from greffier.wiring import recording
 
+        if not self._audio_tools_ready():
+            return
         chosen = self.mic.value()
         if chosen:
             self.config.audio.mic = chosen
@@ -2469,6 +2505,8 @@ class Window:
         identifier = self._selection()
         if identifier is None:
             self.status_line.configure(text=self.says("reunions.choisis_une_reunion"))
+            return
+        if not self._audio_tools_ready():
             return
         try:
             audio = self.store.read(identifier).audio
@@ -3537,6 +3575,8 @@ class Window:
         from greffier.adapters.dictation_ffmpeg import Dictation
         from greffier.domain.dictating import Take
 
+        if not self._audio_tools_ready(need_ffprobe=False):
+            return
         self._open_the_voice()
 
         device = (self.mic.value() or self._configured_mic() if platform.system() == "Windows"

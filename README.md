@@ -173,7 +173,9 @@ On macOS two audio devices have to be created once: `Reunion Entree`
 headphones + BlackHole). Linux exposes playback through its sound server.
 
 On Windows, Greffier opens a microphone for meetings and dictation through
-FFmpeg DirectShow. To record the other participants as well, enable a playback
+FFmpeg DirectShow. The ZIP includes `LISEZ-MOI.txt` with instructions for
+installing `ffmpeg` and `ffprobe`, which the app checks on startup. To record
+the other participants as well, enable a playback
 loopback input for the output you actually use. This can be **Stereo Mix** if the
 audio driver offers it, or the recording endpoint of a virtual audio cable.
 Choose the microphone under **Réglages → Appareil** and the loopback under
