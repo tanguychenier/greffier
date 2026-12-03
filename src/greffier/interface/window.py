@@ -458,6 +458,7 @@ class Window:
         for key, action, width, principal in (
             ("traiter", self._process_selection, 100, False),
             ("rediger", self._write_up_selection, 100, False),
+            ("releve", self._save_local_recap, 116, False),
             ("ouvrir", self._open_minutes, 96, False),
             ("envoyer", self._send_selection, 180, False),
             ("deposer", self._drop_files, 116, False),
@@ -2687,6 +2688,40 @@ class Window:
             return
         opener = {"darwin": "open", "win32": "start"}.get(sys.platform, "xdg-open")
         subprocess.run([opener, str(path)], check=False)
+
+    def _save_local_recap(self) -> None:
+        """Exports excerpts to review without touching the stored minutes."""
+        from greffier.adapters.recap_files import save_recap
+        from greffier.domain.local_recap import render_recap
+        from greffier.domain.profiles import pour
+
+        identifier = self._selection()
+        if identifier is None:
+            self.status_line.configure(text=self.says("reunions.choisis_une_reunion"))
+            return
+        try:
+            kept_one = self.store.read(identifier)
+        except (OSError, ValueError) as trouble:
+            asking.complain("Greffier", str(trouble))
+            return
+        if not kept_one.utterances:
+            asking.tell("Greffier", self.says("reunions.releve_sans_transcription"))
+            return
+        target = asking.where_to_save(
+            self.says("reunions.releve_enregistrer"),
+            initialfile=f"{identifier}-releve.md",
+            filetypes=(("Markdown", "*.md"),),
+            parent=self.root,
+        )
+        if not target:
+            return
+        try:
+            note = render_recap(kept_one, pour(self.config.transcription.language))
+            save_recap(Path(target), note, self.config.paths.data)
+        except (OSError, ValueError) as trouble:
+            asking.complain("Greffier", str(trouble))
+            return
+        self.status_line.configure(text=self.says("reunions.releve_ecrit", path=target))
 
     def _send_selection(self) -> None:
         from greffier.wiring import _sender

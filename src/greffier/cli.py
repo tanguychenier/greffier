@@ -1075,6 +1075,35 @@ def meetings(
             f"{named_ones}/{total} voix nommées  couverture {coverage}"
         )
 
+@application.command("releve")
+def local_recap(
+    meeting: str = typer.Argument(None, help="Réunion transcrite (défaut : la dernière)"),
+    to: Path = typer.Option(None, "--vers", help="Fichier Markdown (défaut : la sortie standard)"),
+    config_file: Path = typer.Option(None, "--config", help="Fichier de configuration"),
+) -> None:
+    """Relève les formulations et les questions entendues, sans rédacteur ni connexion."""
+    from greffier.adapters.recap_files import save_recap
+    from greffier.domain.local_recap import render_recap
+    from greffier.domain.profiles import pour
+
+    config = Config.load(config_file)
+    identifier = _targeted_meeting(config, meeting)
+    try:
+        kept_one = store(config).read(identifier)
+        if not kept_one.utterances:
+            raise ValueError("Cette réunion n'a pas encore été transcrite.")
+        note = render_recap(kept_one, pour(config.transcription.language))
+        if to is not None:
+            save_recap(to, note, config.paths.data)
+    except (OSError, ValueError) as trouble:
+        typer.secho(f"✗ {trouble}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from trouble
+
+    if to is None:
+        typer.echo(note, nl=False)
+    else:
+        typer.secho(f"✓ Relevé local enregistré : {to}", fg=typer.colors.GREEN)
+
 @application.command("voix")
 def voice(
     meeting: str = typer.Argument(None, help="Réunion à annoter (défaut : la dernière)"),

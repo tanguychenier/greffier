@@ -252,6 +252,20 @@ personal setting. It can be changed in the Settings tab, or through
 With neither one nor the other, transcription and voice identification still
 work; only the minutes are missing.
 
+#### Reviewing a transcript without a model
+
+For a meeting that is already transcribed, **Réunions → Relevé local** saves
+a Markdown review of timestamped excerpts. It picks out speech with French
+wording that may signal a decision or follow-up, and lists questions marked
+in the transcript. Each excerpt carries its recorded speaker label and should
+be checked before anyone acts on it. The review runs offline and leaves the
+saved minutes intact.
+
+```sh
+greffier releve                         # print the review for the latest meeting
+greffier releve --vers reunion-releve.md  # save a separate file for sharing
+```
+
 ### Configuration
 
 Through environment variables, a `.env` file, or a `config.toml`. In that order
