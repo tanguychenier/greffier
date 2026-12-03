@@ -369,6 +369,58 @@ class TestTidyingTheRecordings:
         assert "règle de rétention invalide" in _out(answered)
 
 
+class TestTheLocalErasureOfAMeeting:
+    def test_confirmed_erasure_reaches_memory_and_graph_but_keeps_other_meetings(self, machine):
+        from greffier.adapters.configuration import Config
+        from greffier.domain.memory import Trace
+        from greffier.wiring import known_about, memory
+
+        settings, data = machine
+        active = Config.load(settings)
+        memory_ = memory(active)
+        chosen = a_meeting(data, with_audio=True)
+        other = a_meeting(data, name=f"{chosen}-suite")
+        for name in (chosen, other):
+            memory_.remember(Trace(identifier=name, title="Recette", decisions=(name,)))
+        backup = data / "sauvegardes" / "copie.tar.gz"
+        backup.parent.mkdir()
+        backup.write_bytes(b"synthetic backup")
+        voice = data / "banque-de-voix" / "Jacques.json"
+        voice.parent.mkdir()
+        voice.write_bytes(b"synthetic voiceprint")
+
+        declined = _run(settings, "oublier", chosen, input="n\n")
+        assert declined.exit_code == 1
+        assert "mémoire des réunions" in _out(declined)
+        assert "index local des réunions" in _out(declined)
+        assert "sauvegardes" in _out(declined)
+        assert len(memory_.recall()) == 2
+        assert chosen in known_about(active, "Recette")
+
+        confirmed = _run(settings, "oublier", chosen, "--oui")
+        assert confirmed.exit_code == 0, _out(confirmed)
+        assert "Retiré aussi de" in _out(confirmed)
+        assert [trace.identifier for trace in memory_.recall()] == [other]
+        assert f"Réunions précédentes : {other}\n" in known_about(active, "Recette")
+        assert not (data / "reunions" / f"{chosen}.json").exists()
+        assert (data / "reunions" / f"{other}.json").exists()
+        assert backup.read_bytes() == b"synthetic backup"
+        assert voice.read_bytes() == b"synthetic voiceprint"
+
+    def test_running_meeting_is_neither_previewed_nor_deleted(self, machine):
+        settings, data = machine
+        chosen = a_meeting(data, with_audio=True)
+        (data / "etat.json").write_text(
+            json.dumps({"identifiant": chosen, "phase": "enregistrement", "pid": os.getpid()}),
+            encoding="utf-8",
+        )
+        refused = _run(settings, "oublier", chosen, "--oui")
+        assert refused.exit_code == 1
+        assert "Attendez la fin" in _out(refused)
+        assert (data / "enregistrements" / f"{chosen}.wav").exists()
+        assert (data / "reunions" / f"{chosen}.json").exists()
+
+
 class TestPublishingFilesIntoTheTool:
     def test_a_document_is_offered_to_the_context_not_to_the_meetings(self, machine, tmp_path):
         settings, _ = machine

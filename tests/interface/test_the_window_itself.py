@@ -480,12 +480,27 @@ class TestTheMeetingsTabOnAKeptMeeting:
         assert window.store.read(name).subject == ""
 
     def test_forgetting_erases_the_pieces_once_confirmed(self, window, monkeypatch):
+        from greffier.domain.memory import Trace
         from greffier.interface import asking
+        from greffier.wiring import meeting_copies, memory
 
         name = _a_kept_meeting(window)
-        monkeypatch.setattr(asking, "ask_yes_no", lambda *_a, **_k: True)
+        memory(window.config).remember(
+            Trace(identifier=name, title="Recette", decisions=("ancien projet",))
+        )
+        questions = []
+
+        def confirm(_title, question, *, default):
+            questions.append((question, default))
+            return True
+
+        monkeypatch.setattr(asking, "ask_yes_no", confirm)
         window._forget_selection()
         window.root.update()
+        assert questions[0][1] == "no"
+        assert "mémoire des réunions" in questions[0][0]
+        assert "index local des réunions" in questions[0][0]
+        assert meeting_copies(window.config).find(name) == ()
         assert name not in window.store.list_()
         assert "effacé" in window.status_line.cget("text")
 

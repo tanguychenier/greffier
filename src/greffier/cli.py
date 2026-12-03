@@ -2069,31 +2069,31 @@ def forget(
     config = Config.load(config_file)
     identifier = _targeted_meeting(config, meeting)
     where_ = _locations(config)
-    pieces = tidy.pieces_de(where_, identifier)
-    if not pieces:
+    from greffier.wiring import meeting_copies
+
+    derived = meeting_copies(config)
+    try:
+        plan = tidy.plan_erasure(where_, identifier, derived)
+    except (OSError, ValueError) as trouble:
+        typer.secho(str(trouble), fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from trouble
+    if plan.empty:
         typer.secho(f"Rien à effacer pour {identifier}.", fg=typer.colors.YELLOW)
         raise typer.Exit(1)
 
-    typer.echo(f"\nÀ effacer pour « {identifier} » :")
-    for piece in pieces:
-        typer.echo(f"  {tidy.readable(piece.bytes_read):>8}  {piece.what}")
-    total = sum(p.bytes_read for p in pieces)
-    typer.echo(f"  {'─' * 8}")
-    typer.echo(f"  {tidy.readable(total):>8}  au total\n")
+    typer.echo(f"\nÀ effacer pour « {identifier} » :\n{plan.description()}\n")
 
     if not yes and not typer.confirm("Effacer définitivement ?", default=False):
         typer.echo("Rien n'a été effacé.")
         raise typer.Exit(1)
 
-    erased = tidy.forget(where_, identifier)
-    typer.secho(
-        f"✓ {len(erased)} fichier(s) effacé(s), "
-        f"{tidy.readable(sum(p.bytes_read for p in erased))} libérés",
-        fg=typer.colors.GREEN,
-    )
-    remaining = tidy.pieces_de(where_, identifier)
-    for piece in remaining:
-        typer.secho(f"⚠ {piece.path} n'a pas pu être effacé", fg=typer.colors.YELLOW)
+    erased = tidy.forget(where_, identifier, derived)
+    if erased.failures:
+        for issue in erased.failures:
+            typer.secho(issue, fg=typer.colors.YELLOW, err=True)
+        typer.secho(f"Suppression incomplète. {erased.description()}", fg=typer.colors.YELLOW)
+        raise typer.Exit(1)
+    typer.secho(erased.description(), fg=typer.colors.GREEN)
 
 @application.command("exporter")
 def export(

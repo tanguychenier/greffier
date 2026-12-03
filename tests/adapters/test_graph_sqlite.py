@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
+
 import pytest
 
 from greffier.adapters import graph_sqlite as the_graph
@@ -79,3 +82,47 @@ class TestItIsAnIndexAndNotTheTruth:
                      [Edge(Link.ATTENDED, (Kind.PERSON, "Jacques"),
                            (Kind.MEETING, "2026-09-12_recette"))])
         assert the_graph.known_about(file, "recette").people.count("Jacques") == 1
+
+
+class TestForgettingAMeeting:
+    def test_exact_erasure_keeps_shared_and_unrelated_facts(self, file):
+        chosen = "2026-09-12_recette"
+        other = "2026-09-05_recette"
+        decision = "planifier la recette"
+        orphan = "ne jamais publier ce document"
+        the_graph.write(
+            file,
+            [Node(Kind.DECISION, decision), Node(Kind.DOCUMENT, orphan)],
+            [Edge(Link.DECIDED, (Kind.MEETING, chosen), (Kind.DECISION, decision)),
+             Edge(Link.DECIDED, (Kind.MEETING, other), (Kind.DECISION, decision)),
+             Edge(Link.SUPPLIED, (Kind.DOCUMENT, orphan), (Kind.MEETING, chosen))],
+        )
+        assert the_graph.has_meeting(file, chosen)
+        assert the_graph.forget_meeting(file, chosen)
+        assert not the_graph.has_meeting(file, chosen)
+        assert not the_graph.forget_meeting(file, chosen)
+        known = the_graph.known_about(file, "recette")
+        assert known.meetings == (other,)
+        assert known.people == ("Sophie",)
+        assert not known.documents
+        assert not known.open_points
+        with closing(sqlite3.connect(file)) as index:
+            keys = {key for (key,) in index.execute("SELECT cle FROM noeud")}
+        assert decision in keys
+        assert orphan not in keys
+        assert "Jacques" not in keys
+
+    def test_a_missing_graph_is_not_created_to_remove_a_meeting(self, tmp_path):
+        file = tmp_path / "graphe.sqlite3"
+        assert not the_graph.has_meeting(file, "réunion")
+        assert not the_graph.forget_meeting(file, "réunion")
+        assert not file.exists()
+
+    def test_an_unreadable_graph_reports_an_error_without_overwriting_it(self, tmp_path):
+        file = tmp_path / "graphe.sqlite3"
+        file.write_text("pas une base SQLite", encoding="utf-8")
+        with pytest.raises(OSError, match="Impossible de lire"):
+            the_graph.has_meeting(file, "réunion")
+        with pytest.raises(OSError, match="Impossible d'effacer"):
+            the_graph.forget_meeting(file, "réunion")
+        assert file.read_text(encoding="utf-8") == "pas une base SQLite"

@@ -11,6 +11,7 @@ import contextlib
 import platform
 import sys
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from greffier.adapters.audio_ffmpeg import FfmpegRecorder
@@ -34,9 +35,11 @@ from greffier.application.name_voice import Naming
 from greffier.application.process import Chain
 from greffier.application.record import Recording
 from greffier.application.take_part import AssistantSettings
+from greffier.application.tidy import DerivedCopies
 from greffier.domain.context import Context as WorkContext
 from greffier.domain.live import Certainty, LiveThread
 from greffier.domain.memory import Trace
+from greffier.domain.models import Phase
 from greffier.domain.names import NamedSpan
 from greffier.domain.participation import Manners
 from greffier.domain.preparation import Preparation
@@ -336,13 +339,46 @@ def memory(config: Config) -> outbound.Memory:
 
     class TheMemory:
         def remember(self, trace: Trace) -> None:
-            memory_file.remember(file, trace)
-            _index(config, trace)
+            memory_file.remember(file, trace, index=partial(_index, config))
 
         def recall(self, limit: int = memory_file.LAST_ONES) -> list[Trace]:
             return memory_file.recall(file, limit)
 
     return TheMemory()
+
+
+def meeting_copies(config: Config) -> DerivedCopies:
+    """The derived records erased alongside the meeting's own files."""
+    from greffier.adapters import graph_sqlite, memory_file
+
+    memory_name = "mémoire des réunions"
+    index_name = "index local des réunions"
+    memory_path = config.paths.memory
+    index_path = config.paths.graph
+
+    def require_idle(identifier: str) -> None:
+        state = recording(config).read()
+        busy = state.phase.in_progress or state.phase is Phase.PAUSE
+        if state.identifier == identifier and busy:
+            raise OSError("Attendez la fin de l'enregistrement ou du traitement de cette réunion.")
+
+    def find(identifier: str) -> tuple[str, ...]:
+        require_idle(identifier)
+        copies = (
+            (memory_name, memory_file.has_meeting(memory_path, identifier)),
+            (index_name, graph_sqlite.has_meeting(index_path, identifier)),
+        )
+        return tuple(name for name, present in copies if present)
+
+    def erase(identifier: str) -> tuple[str, ...]:
+        require_idle(identifier)
+        flags = memory_file.forget_meeting(
+            memory_path, identifier, unindex=partial(graph_sqlite.forget_meeting, index_path),
+        )
+        return tuple(name for name, removed in zip((memory_name, index_name), flags, strict=True)
+                     if removed)
+
+    return DerivedCopies(find=find, erase=erase)
 
 
 def _index(config: Config, trace: Trace) -> None:

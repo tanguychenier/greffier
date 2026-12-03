@@ -2647,35 +2647,35 @@ class Window:
     def _forget_selection(self) -> None:
         """Erases a meeting, after saying exactly what goes."""
         from greffier.application import tidy
+        from greffier.wiring import meeting_copies
 
         identifier = self._selection()
         if identifier is None:
             self.status_line.configure(text=self.says("reunions.choisis_une_reunion"))
             return
         where = self._locations()
-        pieces = tidy.pieces_de(where, identifier)
-        if not pieces:
+        derived = meeting_copies(self.config)
+        try:
+            plan = tidy.plan_erasure(where, identifier, derived)
+        except (OSError, ValueError) as trouble:
+            asking.complain("Greffier", str(trouble))
+            return
+        if plan.empty:
             asking.tell("Greffier", self.says("reunions.rien_a_effacer"))
             self._load_meetings()
             return
-        detail = "\n".join(
-            f"  {tidy.readable(p.bytes_read):>8}  {p.what}" for p in pieces
-        )
-        total = tidy.readable(sum(p.bytes_read for p in pieces))
         if not asking.ask_yes_no(
             "Greffier",
-            f"Effacer définitivement « {identifier} » ?\n\n{detail}\n\n"
-            f"{total} au total. L'enregistrement audio ne peut pas être refait.",
+            f"Effacer définitivement « {identifier} » ?\n\n{plan.description()}",
             default="no",
         ):
             return
-        erased = tidy.forget(where, identifier)
+        erased = tidy.forget(where, identifier, derived)
         self._load_meetings()
         self._load_voices()
-        self.status_line.configure(
-            text=f"{len(erased)} fichier(s) effacé(s), "
-                 f"{tidy.readable(sum(p.bytes_read for p in erased))} libérés."
-        )
+        if erased.failures:
+            asking.complain("Greffier", "Suppression incomplète.\n\n" + "\n".join(erased.failures))
+        self.status_line.configure(text=erased.description())
 
     def _locations(self) -> Any:
         """Where a meeting's pieces live, according to the configuration."""
