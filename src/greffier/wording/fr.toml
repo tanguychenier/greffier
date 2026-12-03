@@ -50,6 +50,10 @@ choisis_ou_demarre = "Choisissez une réunion dans l'onglet Réunions, ou démar
 [reunions]
 traiter = "Traiter"
 rediger = "Rédiger"
+releve = "Relevé local"
+releve_enregistrer = "Enregistrer le relevé local"
+releve_sans_transcription = "Cette réunion n’a pas encore été transcrite."
+releve_ecrit = "Relevé local enregistré. Relisez-le avant de le partager. {path}"
 ouvrir = "Ouvrir"
 envoyer = "Envoyer par courriel"
 deposer = "Déposer…"

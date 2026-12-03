@@ -46,6 +46,10 @@ choisis_ou_demarre = "Choose a meeting in the Meetings tab, or start one so that
 [reunions]
 traiter = "Process"
 rediger = "Write up"
+releve = "Local review"
+releve_enregistrer = "Save the local review"
+releve_sans_transcription = "This meeting has no transcript yet."
+releve_ecrit = "Local review saved. Check it before sharing. {path}"
 ouvrir = "Open"
 envoyer = "Send by mail"
 deposer = "Drop in…"
