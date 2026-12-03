@@ -463,6 +463,7 @@ class TestTheExampleEnvFile:
         "GREFFIER_LOCUTEURS__PERSONNES": ("6", "speakers.people", 6),
         "GREFFIER_AUDIO__ENTREE": ("Salle", "audio.input", "Salle"),
         "GREFFIER_AUDIO__SORTIE": ("Casque", "audio.output", "Casque"),
+        "GREFFIER_AUDIO__BOUCLE": ("Mixage stéréo", "audio.loopback", "Mixage stéréo"),
         "GREFFIER_COURRIEL__SERVEUR": ("smtp.exemple.fr", "email.server", "smtp.exemple.fr"),
         "GREFFIER_COURRIEL__PORT": ("2525", "email.port", 2525),
         "GREFFIER_COURRIEL__UTILISATEUR": ("moi@exemple.fr", "email.user", "moi@exemple.fr"),

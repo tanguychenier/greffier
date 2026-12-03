@@ -1,0 +1,33 @@
+Greffier pour Windows
+=====================
+
+Extrayez tout le ZIP dans un même dossier, puis ouvrez Greffier.exe.
+Le dossier _internal doit rester à côté de l'exécutable.
+
+Pour enregistrer ou traiter de l'audio, Greffier utilise ffmpeg.exe et
+ffprobe.exe. Installez-les séparément. Ouvrez PowerShell et lancez :
+
+    winget install --id Gyan.FFmpeg --exact --source winget
+
+Ouvrez un nouveau PowerShell et vérifiez les deux commandes :
+
+    ffmpeg -version
+    ffprobe -version
+
+Fermez puis relancez Greffier. Si son raccourci conserve l'ancien PATH,
+ouvrez le dossier extrait dans le PowerShell où les deux commandes marchent,
+puis lancez « .\Greffier.exe ».
+
+Sans WinGet : https://ffmpeg.org/download.html#build-windows
+Choisissez un paquet Windows contenant ffmpeg.exe et ffprobe.exe, puis
+extrayez-le. Depuis le dossier Greffier, vous pouvez lancer l'application
+avec un PATH valable uniquement pour ce PowerShell et ses applications :
+
+    $env:Path = "C:\chemin\vers\ffmpeg\bin;$env:Path"
+    .\Greffier.exe
+
+Remplacez le chemin d'exemple par le dossier qui contient les deux .exe.
+
+Dans Réglages, choisissez le microphone. Pour enregistrer aussi le son du PC,
+choisissez une entrée de boucle DirectShow distincte dans « Son du PC ».
+Faites un essai court avec le microphone et le son du PC avant votre réunion.

@@ -151,7 +151,7 @@ start it.
 |---|---|---|---|
 | Transcription | whisper.cpp, Metal-accelerated | faster-whisper | faster-whisper |
 | Voice prints | sherpa-onnx | sherpa-onnx | sherpa-onnx |
-| Capturing everyone else's sound | BlackHole (driver to install) | PipeWire/PulseAudio monitor, **nothing to install** | WASAPI loopback, built in |
+| Capturing everyone else's sound | BlackHole (driver to install) | PipeWire/PulseAudio monitor, **nothing to install** | A named DirectShow loopback input, if available |
 | Writing the minutes | Ollama (local) or a command-line assistant | same | same |
 | Sending the minutes | Outlook already authenticated, otherwise SMTP | SMTP | SMTP |
 | Interface | **the same window** (Tkinter) | same, but without font antialiasing | same |
@@ -170,8 +170,33 @@ interface**, precisely the two places the architecture isolates behind ports.
 
 On macOS two audio devices have to be created once: `Reunion Entree`
 (aggregate: microphone + BlackHole) and `Reunion Sortie` (multi-output:
-headphones + BlackHole). On Linux and Windows there is nothing of the sort: the
-system already exposes a way to re-record its own output.
+headphones + BlackHole). Linux exposes playback through its sound server.
+
+On Windows, Greffier opens a microphone for meetings and dictation through
+FFmpeg DirectShow. The ZIP includes `LISEZ-MOI.txt` with instructions for
+installing `ffmpeg` and `ffprobe`, which the app checks on startup. To record
+the other participants as well, enable a playback
+loopback input for the output you actually use. This can be **Stereo Mix** if the
+audio driver offers it, or the recording endpoint of a virtual audio cable.
+Choose the microphone under **Réglages → Appareil** and the loopback under
+**Son du PC**. For command-line use, list available inputs and copy their exact
+names into `config.toml`:
+
+```powershell
+ffmpeg -hide_banner -list_devices true -f dshow -i dummy
+```
+
+```toml
+[audio]
+entree = "Microphone (USB)"
+boucle = "Stereo Mix (Realtek(R) Audio)"
+```
+
+In that setup Greffier keeps the microphone in the left channel and the
+computer sound in the right channel. Leave `boucle` unset for a microphone-only
+meeting. With only one DirectShow input, `entree` can stay unset. If there are
+several inputs, specify the microphone. Play audio on your meeting output and
+make a short trial recording before relying on a named loopback input.
 
 > A macOS aggregate device references **specific hardware**. Headphones
 > unplugged means the microphone is missing from the aggregate, which means a

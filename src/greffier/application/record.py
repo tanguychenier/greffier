@@ -11,6 +11,7 @@ import json
 import os
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -104,10 +105,15 @@ class Recording:
         audio_recorder: outbound.AudioRecorder,
         audio_folder: Path,
         state_file: Path,
+        *, process_alive: Callable[[int | None], bool] | None = None,
     ) -> None:
         self.audio_recorder = audio_recorder
         self.audio_folder = audio_folder
         self.state_file = state_file
+        self._process_alive = process_alive
+
+    def _is_alive(self, pid: int | None) -> bool:
+        return (self._process_alive or _alive)(pid)
 
     def read(self) -> RecorderState:
         if not self.state_file.exists():
@@ -137,7 +143,7 @@ class Recording:
             ),
             previous_output=content.get("sortie_precedente", ""),
         )
-        if state.phase.in_progress and not _alive(state.pid):
+        if state.phase.in_progress and not self._is_alive(state.pid):
             was_recording = state.phase in (Phase.RECORDING, Phase.PAUSE)
             state.phase = Phase.FAILURE
             state.message = (
@@ -190,7 +196,7 @@ class Recording:
         """Stops the processing under way. The audio is kept."""
         state = self.read()
         pid = state.pid
-        if not state.phase.in_progress or not _alive(pid) or pid is None:
+        if not state.phase.in_progress or not self._is_alive(pid) or pid is None:
             raise RuntimeError("Aucun traitement en cours.")
         _kill_tree(pid)
         state.phase = Phase.INTERRUPTED
@@ -204,7 +210,7 @@ class Recording:
         state = self.read()
         if state.phase is not Phase.RECORDING:
             raise RuntimeError("Aucun enregistrement en cours.")
-        if state.pid is not None and _alive(state.pid):
+        if state.pid is not None and self._is_alive(state.pid):
             self.audio_recorder.stop_recording(state.pid)
         state.phase = Phase.PAUSE
         state.pid = None
@@ -234,7 +240,7 @@ class Recording:
         state = self.read()
         if state.phase is not Phase.RECORDING or state.audio is None:
             raise RuntimeError("Aucun enregistrement en cours.")
-        if state.pid is not None and _alive(state.pid):
+        if state.pid is not None and self._is_alive(state.pid):
             self.audio_recorder.stop_recording(state.pid)
         following = self.audio_folder / f"{state.identifier}-{len(state.chunks) + 1:02d}.wav"
         state.pid = self.audio_recorder.start_recording(following)
@@ -289,7 +295,7 @@ class Recording:
         state.message = "Fin de la réunion, écriture du fichier…"
         state.ended_at = datetime.now(UTC)
         self.write(state)
-        if state.pid is not None and _alive(state.pid):
+        if state.pid is not None and self._is_alive(state.pid):
             self.audio_recorder.stop_recording(state.pid)
         state.pid = None
         state.message = "Enregistrement arrêté."

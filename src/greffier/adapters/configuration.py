@@ -142,6 +142,7 @@ class Audio(BaseModel):
         validation_alias=AliasChoices("output", "sortie"),
     )
     mic: str = Field(default="", validation_alias=AliasChoices("mic", "micro"))
+    loopback: str = Field(default="", validation_alias=AliasChoices("loopback", "boucle"))
     maximum_length: int = Field(
         default=14_400,
         validation_alias=AliasChoices("maximum_length", "duree_maximale"),
@@ -633,7 +634,7 @@ class _TomlSource(PydanticBaseSettingsSource):
         return _read_toml(config_folder() / "config.toml")
 
 SECTIONS: dict[str, tuple[str, ...]] = {
-    "audio": ("micro", "entree", "sortie", "duree_maximale"),
+    "audio": ("micro", "entree", "sortie", "boucle", "duree_maximale"),
     "transcription": ("moteur", "modele", "langue", "vocabulaire"),
     "direct": ("actif", "periode", "modele"),
     "locuteurs": ("pas_des_prenoms", "personnes"),

@@ -511,8 +511,10 @@ def audio_step(ctx):
             info("fichiers déjà enregistrés est possible.")
         return
 
-    ok("WASAPI (capture de boucle intégrée à Windows)")
-    info("ffmpeg capte la sortie via « -f dshow » ou la boucle WASAPI.")
+    info("Windows : Greffier utilise les entrées DirectShow de ffmpeg.")
+    info("Pour capter le son de l’ordinateur, configure « audio.entree » (micro) et")
+    info("« audio.boucle » (entrée de boucle à activer ou installer selon la machine).")
+    info('Liste des entrées : ffmpeg -hide_banner -list_devices true -f dshow -i dummy')
 
 
 # ----------------------------------------------------------------- 3. models
@@ -1011,8 +1013,10 @@ donnees = {data!r}
 [audio]
 # Périphériques de capture. Sur macOS, à créer une fois (voir le README) ;
 # sur Linux, le moniteur de sortie PipeWire/PulseAudio suffit.
+# Windows : « boucle » est une deuxième entrée DirectShow facultative.
 entree = {input!r}
 sortie = {output!r}
+# boucle = "Mixage stéréo (Realtek(R) Audio)"
 duree_maximale = 14400        # 4 h : garde-fou contre une réunion oubliée
 
 [transcription]
