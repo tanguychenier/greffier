@@ -125,6 +125,7 @@ mode_emploi = "The thread of the meeting appears here as it goes. Click a name t
 repondre_a_la_question = "   Answer “yes” or “no” below, or write the exact spelling."
 
 [reglages]
+redacteur_impose = "Active writer: {engine}. A GREFFIER_* variable or .env file overrides this setting."
 applique_aussitot = "Every change applies and is saved at once."
 maj_claude = "Update Claude Code"
 telecharger_modeles = "Download the missing models"

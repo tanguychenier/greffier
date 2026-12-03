@@ -10,19 +10,23 @@ import contextlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from greffier.adapters import system_diagnostic as diagnostic
 from greffier.adapters.configuration import CLAUDE_MODELS, Config, Minutes, save_settings
+from greffier.adapters.private_files import write_private_text
 from greffier.adapters.writer_ollama import available_models
 from greffier.domain.languages import LANGUAGES, label_text, name_of, proven
 from greffier.domain.recorder import Diagnostic
 from greffier.locations import config_folder, data_folder
 
 SYSTEM = platform.system()
+WRITER_ENGINE = "GREFFIER_MINUTES__ENGINE"
+WRITER_MODEL = "GREFFIER_MINUTES__MODEL"
 
 @dataclass
 class Answers:
@@ -131,14 +135,14 @@ def writer_step(dialogue: Dialogue, _state: Diagnostic, answers: Answers) -> Non
     ]
     default = next((i for i, (key, _) in enumerate(choices) if key == current.engine), 0)
     engine = dialogue.choose("Rédacteur du compte rendu", choices, default)
-    answers.place("GREFFIER_MINUTES__ENGINE", engine)
+    answers.place(WRITER_ENGINE, engine)
     preferred_model = current.model if engine == current.engine else ""
 
     if engine == "claude":
         _prepare_claude(dialogue, answers)
-        answers.place("GREFFIER_MINUTES__MODEL", _claude_model(dialogue, preferred_model))
+        answers.place(WRITER_MODEL, _claude_model(dialogue, preferred_model))
     elif engine == "ollama":
-        answers.place("GREFFIER_MINUTES__MODEL", _ollama_model(dialogue, answers, preferred_model))
+        answers.place(WRITER_MODEL, _ollama_model(dialogue, answers, preferred_model))
 
 
 def _prepare_claude(dialogue: Dialogue, answers: Answers) -> None:
@@ -253,11 +257,18 @@ def run_chain(dialogue: Dialogue, state: Diagnostic | None = None) -> Answers:
 def write(answers: Answers, file: Path | None = None) -> Path:
     """Files the configuration where every command reads it."""
     target = file or config_folder() / ".env"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists():
-        target.replace(target.with_name(target.name + ".precedent"))
-    target.write_text(answers.render_env(), encoding="utf-8")
+    if file is None and WRITER_ENGINE in answers.values:
+        values = answers.values.copy()
+        engine = values.pop(WRITER_ENGINE)
+        model = values.pop(WRITER_MODEL, "")
+        answers = replace(answers, values=values, settings={
+            **answers.settings,
+            "minutes": {**answers.settings.get("minutes", {}), "engine": engine, "model": model},
+        })
     apply_settings(answers)
+    if target.exists():
+        shutil.copy2(target, target.with_name(target.name + ".precedent"))
+    write_private_text(target, answers.render_env())
     return target
 
 def apply_settings(answers: Answers) -> None:
@@ -272,4 +283,4 @@ def apply_settings(answers: Answers) -> None:
         for attribute, value in champs.items():
             if hasattr(subject_line, attribute):
                 setattr(subject_line, attribute, value)
-    save_settings(config)
+    save_settings(config, save_writer="engine" in answers.settings.get("minutes", {}))

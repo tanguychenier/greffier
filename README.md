@@ -119,7 +119,8 @@ the window is found by typing its name. On Windows the command stays in the
 environment, whose folder the installer prints.
 
 At the end of an interactive installation you can start the **configuration
-assistant**, which writes a valid `.env`:
+assistant**, which saves the writer in the same settings as the window and
+writes a `.env` for the other options:
 
 - what the machine can do (memory, compute, microphone, system sound capture)
   and **which model it can run without suffering**;
@@ -248,6 +249,9 @@ GREFFIER_MINUTES__ENGINE=ollama greffier traiter reunion.wav
 
 Existing configurations with a writer set keep that choice. Without a writer
 setting, Greffier transcribes locally and leaves generated minutes disabled.
+If an earlier version of `greffier configurer` set the writer in `.env`, rerun
+it to move that choice to the shared settings. Explicit environment and `.env`
+overrides still take priority. The window shows the writer that remains active.
 
 #### Reviewing a transcript without a model
 

@@ -751,7 +751,9 @@ def _value(value: object) -> str:
     text = str(value).replace("\\", "\\\\").replace('"', '\\"')
     return f'"{text}"'
 
-def save_settings(config: Config, folder: Path | None = None) -> Path:
+def save_settings(
+    config: Config, folder: Path | None = None, *, save_writer: bool = True
+) -> Path:
     """Writes the configuration, keeping a copy of the previous one.
 
     Atomic: one replacement, never a truncated file. The window saves while a
@@ -759,6 +761,13 @@ def save_settings(config: Config, folder: Path | None = None) -> Path:
     stop on a syntax error.
     """
     target = config_path(folder)
+    if not save_writer:
+        # Unrelated changes must not turn a temporary writer override into a setting.
+        previous = _canonical(_read_toml(target), Config)
+        writer = Minutes.model_validate(previous.get("minutes", {}))
+        config = config.model_copy(deep=True)
+        config.minutes.engine = writer.engine
+        config.minutes.model = writer.model
     if target.exists():
         shutil.copy2(target, target.with_suffix(".toml.precedent"))
     write_private_text(target, render(config))

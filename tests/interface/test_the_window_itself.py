@@ -547,6 +547,34 @@ class TestTheMeetingsTabOnAKeptMeeting:
 
 
 class TestTheSettingsAreSavedFromTheWindow:
+    @pytest.mark.parametrize("override", [".env", "environment"])
+    def test_the_active_writer_is_visible_when_local_is_overridden(
+        self, window, tmp_path, monkeypatch, override
+    ):
+        from greffier.adapters.configuration import Config
+
+        if override == "environment":
+            monkeypatch.setenv("GREFFIER_MINUTES__ENGINE", "claude")
+        else:
+            monkeypatch.chdir(tmp_path)
+            (tmp_path / ".env").write_text("GREFFIER_MINUTES__ENGINE=claude\n", encoding="utf-8")
+
+        window.config = Config.load()
+        window._fill_the_settings()
+        window.writer_setting.choose("aucun")
+        window._chosen_writer()
+
+        assert window.config.minutes.engine == "claude"
+        assert window.writer_setting.value() == "claude"
+        assert window.says("reglages.redacteur_impose", engine="claude") in (
+            window.settings_word.cget("text")
+        )
+        if override == "environment":
+            monkeypatch.delenv("GREFFIER_MINUTES__ENGINE")
+        else:
+            (tmp_path / ".env").unlink()
+        assert Config.load().minutes.engine == "aucun"
+
     def test_a_recipient_typed_lands_in_the_settings_file(self, window):
         window.recipient_setting.delete(0, "end")
         window.recipient_setting.insert(0, "maud@example.fr")

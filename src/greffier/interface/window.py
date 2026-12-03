@@ -581,8 +581,8 @@ class Window:
                 else "systeme"
             )
         try:
-            settings.save_settings(self.config)
-        except OSError as trouble:
+            settings.save_settings(self.config, save_writer=False)
+        except (OSError, ValueError) as trouble:
             self.config.assistant.voice = earlier
             asking.complain("Greffier", f"Réglage non enregistré : {trouble}")
             return
@@ -605,8 +605,8 @@ class Window:
         earlier = self.config.assistant.initiative
         self.config.assistant.initiative = not earlier
         try:
-            settings.save_settings(self.config)
-        except OSError as trouble:
+            settings.save_settings(self.config, save_writer=False)
+        except (OSError, ValueError) as trouble:
             self.config.assistant.initiative = earlier
             asking.complain("Greffier", f"Réglage non enregistré : {trouble}")
             return
@@ -1506,6 +1506,7 @@ class Window:
     def _wire_the_settings(self) -> None:
         """Makes every change a save."""
         self.writer_setting.on_choice = lambda _key: self._chosen_writer()
+        self.writing_model_setting.on_choice = lambda _key: self._save_settings(change_writer=True)
         self.case_direct.configure(command=self._save_settings)
         self.recipient_setting.bind("<FocusOut>", lambda _e: self._save_settings())
         self.recipient_setting.bind("<Return>", lambda _e: self._save_settings())
@@ -1513,7 +1514,7 @@ class Window:
     def _chosen_writer(self, _event: Any = None) -> None:
         """Changing writer changes the model list, then saves."""
         self._match_the_writer_model()
-        self._save_settings()
+        self._save_settings(change_writer=True)
 
     def _listen_to_the_wheel(self, parent: tk.Misc) -> None:
         for child in parent.winfo_children():
@@ -1697,8 +1698,10 @@ class Window:
             )
         else:
             choice = (("", "Sans objet : aucun rédacteur"),)
-        self.writing_model_setting.fill_menu(
-            list(choice), self.config.minutes.model or (choice[0][0] if choice else ""))
+        model = self.config.minutes.model if engine == self.config.minutes.engine else ""
+        if engine != "aucun" and model and model not in dict(choice):
+            choice = (*choice, (model, model))
+        self.writing_model_setting.fill_menu(list(choice), model)
         self.writing_model_setting.enable(engine != "aucun")
 
     def _say_the_count(self) -> None:
@@ -1834,7 +1837,7 @@ class Window:
         with contextlib.suppress(OSError, ValueError, tk.TclError):
             self._paint(self.recorder.read())
 
-    def _save_settings(self) -> None:
+    def _save_settings(self, *, change_writer: bool = False) -> None:
         """Writes config.toml, then applies what can be applied at once."""
         from greffier.adapters import configuration as settings
 
@@ -1862,16 +1865,27 @@ class Window:
         fresh_part.speakers.people = int(announcement) if announcement else None
 
         try:
-            settings.save_settings(fresh_part)
-        except OSError as trouble:
+            settings.save_settings(fresh_part, save_writer=change_writer)
+            active = settings.Config.load().minutes
+        except (OSError, ValueError) as trouble:
+            self.writer_setting.choose(self.config.minutes.engine)
+            self._match_the_writer_model()
             self.settings_word.configure(text=f"Échec de l'enregistrement : {trouble}")
             return
 
+        chosen = (fresh_part.minutes.engine, fresh_part.minutes.effective_model)
+        overridden = change_writer and (active.engine, active.effective_model) != chosen
+        fresh_part.minutes.engine = active.engine
+        fresh_part.minutes.model = active.model
         self.config = fresh_part
+        self.writer_setting.choose(active.engine)
+        self._match_the_writer_model()
         # The wall-clock shown to the person, in their own zone.
         words = [f"Enregistré · {datetime.now().strftime('%H:%M:%S')}"]  # noqa: DTZ005
-        if fresh_part.minutes.engine == "claude":
-            words.append(f"rédacteur {fresh_part.minutes.effective_model}")
+        if overridden:
+            words.append(self.says("reglages.redacteur_impose", engine=active.engine))
+        elif active.engine == "claude":
+            words.append(f"rédacteur {active.effective_model}")
         word = " · ".join(words)
         self.settings_word.configure(text=word)
         if fresh_part.appearance.theme != theme_before:

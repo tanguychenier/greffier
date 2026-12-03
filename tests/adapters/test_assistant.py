@@ -222,6 +222,32 @@ class TestTheVocabularyAsked:
 
 
 class TestWritingTheSettingsFile:
+    def test_the_regular_wizard_writes_the_writer_where_the_window_can_change_it(
+        self, monkeypatch
+    ):
+        from greffier.adapters.configuration import Config, save_settings
+
+        path = assistant.config_folder() / ".env"
+        path.parent.mkdir(parents=True)
+        path.write_text("GREFFIER_MINUTES__ENGINE=claude\n", encoding="utf-8")
+        monkeypatch.setitem(Config.model_config, "env_file", (".env", str(path)))
+        assert Config.load().minutes.engine == "claude"
+
+        answers = assistant.Answers()
+        answers.place("GREFFIER_MINUTES__ENGINE", "claude")
+        answers.place("GREFFIER_MINUTES__MODEL", "sonnet")
+        assert assistant.write(answers) == path
+
+        assert "GREFFIER_MINUTES__ENGINE" not in path.read_text(encoding="utf-8")
+        previous = path.with_name(".env.precedent")
+        assert "GREFFIER_MINUTES__ENGINE=claude" in previous.read_text(encoding="utf-8")
+        chosen = Config.load()
+        assert (chosen.minutes.engine, chosen.minutes.model) == ("claude", "sonnet")
+        chosen.minutes.engine = "aucun"
+        chosen.minutes.model = ""
+        save_settings(chosen)
+        assert Config.load().minutes.engine == "aucun"
+
     def test_the_file_produced_is_readable_by_the_settings(self, tmp_path, monkeypatch):
         """The whole loop: the assistant writes, the configuration reads back."""
         from greffier.adapters.configuration import Config
