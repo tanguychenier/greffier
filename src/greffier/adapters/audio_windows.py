@@ -171,27 +171,37 @@ def stop(pid: int) -> None:
     try:
         name = registration.read_text(encoding="ascii")
     except FileNotFoundError:
-        if process_alive(pid):
-            raise RuntimeError("Commande d'arrêt de l'enregistrement introuvable.") from None
+        # A listener can have removed the registration just as its worker exits.
+        deadline = time.monotonic() + 1
+        while process_alive(pid):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Commande d'arrêt de l'enregistrement introuvable.") from None
+            time.sleep(_POLL_SECONDS)
         return
     control = root / name
     if Path(name).name != name or not name.startswith("encoder-"):
         raise RuntimeError("Commande d'arrêt de cet enregistrement Windows invalide.")
     result = control / "result"
-    if not result.exists():
-        (control / "stop").touch()
-        deadline = time.monotonic() + _FINISH_TIMEOUT + 1
-        while not result.exists():
-            if time.monotonic() >= deadline or not process_alive(pid):
-                if not result.exists():
-                    raise RuntimeError("Impossible de confirmer la fin de l'écriture audio.")
-                break
-            time.sleep(_POLL_SECONDS)
-    status = result.read_text(encoding="ascii")
+    try:
+        if not result.exists():
+            (control / "stop").touch()
+            deadline = time.monotonic() + _FINISH_TIMEOUT + 1
+            while not result.exists():
+                if not registration.exists():
+                    return
+                if time.monotonic() >= deadline or not process_alive(pid):
+                    break
+                time.sleep(_POLL_SECONDS)
+        status = result.read_text(encoding="ascii")
+    except FileNotFoundError:
+        if not registration.exists():
+            return  # Another caller collected a successful result first.
+        raise RuntimeError("Impossible de confirmer la fin de l'écriture audio.") from None
+
     worker = _WORKERS.pop(pid, None)
     if worker is not None:
         worker.wait(timeout=2)
-    registration.unlink(missing_ok=True)
-    shutil.rmtree(control)
     if status != "0":
         raise RuntimeError("FFmpeg n'a pas terminé l'écriture du fichier audio correctement.")
+    registration.unlink(missing_ok=True)
+    shutil.rmtree(control, ignore_errors=True)

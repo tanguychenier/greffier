@@ -63,12 +63,19 @@ print(audio_ffmpeg.FfmpegRecorder('USB mic', maximum_length=30, loopback='Stereo
         assert audio_windows.process_alive(worker)
         assert audio_windows.process_alive(worker), "checking liveness must not terminate it"
         _wait_for_audio(path)
-        stopper = subprocess.run(
-            [sys.executable, "-c",
-             "from greffier.adapters.audio_windows import stop; import sys; stop(int(sys.argv[1]))",
-             str(worker)], timeout=25, capture_output=True, text=True, check=False,
-        )
-        assert stopper.returncode == 0, stopper.stderr
+        command = [sys.executable, "-c",
+                   "from greffier.adapters.audio_windows import stop; import sys; "
+                   "stop(int(sys.argv[1]))", str(worker)]
+        stoppers = [subprocess.Popen(command, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+        try:
+            for stopper in stoppers:
+                _, error = stopper.communicate(timeout=25)
+                assert stopper.returncode == 0, error
+        finally:
+            for stopper in stoppers:
+                if stopper.poll() is None:
+                    stopper.kill()
+                    stopper.wait()
         with wave.open(str(path), "rb") as captured:
             assert captured.getnchannels() == 2
             assert captured.getframerate() == 16_000
@@ -112,6 +119,37 @@ def test_a_recording_does_not_overwrite_an_existing_windows_destination(tmp_path
 def test_reading_process_liveness_works_without_signalling_it():
     assert audio_windows.process_alive(os.getpid())
     assert not audio_windows.process_alive(None)
+
+
+def test_a_stop_can_be_retried_after_the_first_caller_collects_it(monkeypatch, tmp_path):
+    monkeypatch.setattr(audio_windows, "_control_root", lambda: tmp_path)
+    (tmp_path / "encoder-test").mkdir()
+    registration = tmp_path / "41"
+    registration.write_text("encoder-test", encoding="ascii")
+    result = tmp_path / "encoder-test" / "result"
+    result.write_text("0", encoding="ascii")
+    read_text = Path.read_text
+
+    def remove_once_the_reader_reaches_the_result(path, **options):
+        if path == result:
+            registration.unlink()
+            shutil.rmtree(result.parent)
+        return read_text(path, **options)
+
+    monkeypatch.setattr(Path, "read_text", remove_once_the_reader_reaches_the_result)
+    audio_windows.stop(41)
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_failed_finalization_stays_failed_for_repeated_callers(monkeypatch, tmp_path):
+    monkeypatch.setattr(audio_windows, "_control_root", lambda: tmp_path)
+    child = tmp_path / "encoder-test"
+    child.mkdir()
+    (tmp_path / "41").write_text(child.name, encoding="ascii")
+    (child / "result").write_text("1", encoding="ascii")
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="FFmpeg"):
+            audio_windows.stop(41)
 
 
 @pytest.mark.parametrize("found", [(), ("ffmpeg",), ("ffprobe",), ("ffmpeg", "ffprobe")])
