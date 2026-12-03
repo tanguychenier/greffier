@@ -472,11 +472,21 @@ class TestTheExampleEnvFile:
         "GREFFIER_CHEMINS__DONNEES": ("/donnees", "paths.data", Path("/donnees")),
     }
 
-    def test_copying_the_example_keeps_transcriptions_local(self, tmp_path):
+    @pytest.mark.parametrize("configured", [None, "claude", "ollama"])
+    def test_the_example_leaves_the_writer_choice_to_settings(self, tmp_path, configured):
+        from greffier.locations import config_folder
+
         (tmp_path / ".env").write_bytes(EXAMPLE.read_bytes())
+        if configured:
+            folder = config_folder()
+            folder.mkdir(parents=True)
+            (folder / "config.toml").write_text(
+                f'[compte_rendu]\nmoteur = "{configured}"\nmodele = "personnalise"\n',
+                encoding="utf-8",
+            )
         config = Config.load()
-        assert config.minutes.engine == "aucun"
-        assert config.minutes.model == ""
+        assert config.minutes.engine == (configured or "aucun")
+        assert config.minutes.model == ("personnalise" if configured else "")
 
     def test_every_documented_variable_has_its_proof_here(self):
         documented = set(re.findall(r"(GREFFIER_[A-Z_]+)=", EXAMPLE.read_text(encoding="utf-8")))
