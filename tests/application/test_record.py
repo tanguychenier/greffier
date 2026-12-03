@@ -2,6 +2,7 @@
 
 import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -200,6 +201,107 @@ class TestHardwareThatChanges:
         earlier = recorder.resume_("changement").chunks
         recorder.stop_recording()
         assert not any(m.exists() for m in earlier)
+
+    def test_retry_after_interrupted_cleanup_keeps_the_complete_recording(
+        self, recorder, monkeypatch,
+    ):
+        recorder.start_recording("point")
+        recorder.pause()
+        meeting = recorder.resume()
+        first, second = meeting.chunks
+        assert meeting.audio is not None
+        complete = first.read_bytes() + second.read_bytes()
+        unlink = Path.unlink
+
+        def interrupted(path, *args, **kwargs):
+            if path == second:
+                raise InterruptedError("cleanup interrupted")
+            return unlink(path, *args, **kwargs)
+
+        with monkeypatch.context() as fault:
+            fault.setattr(Path, "unlink", interrupted)
+            with pytest.raises(RuntimeError, match="L'enregistrement est conservé"):
+                recorder.stop_recording()
+
+        assert not first.exists() and second.exists()
+        assert meeting.audio.read_bytes() == complete
+        restarted = Recording(recorder.audio_recorder, recorder.audio_folder, recorder.state_file)
+        saved = restarted.read()
+        assert saved.chunks == [meeting.audio]
+        retried = restarted.stop_recording()
+        assert retried.ended_at == saved.ended_at
+        assert meeting.audio.read_bytes() == complete
+        assert recorder.audio_recorder.assembles == [[first, second]]
+
+    def test_checkpoint_error_leaves_the_original_chunks_available_for_retry(
+        self, recorder, monkeypatch,
+    ):
+        recorder.start_recording("point")
+        recorder.pause()
+        meeting = recorder.resume()
+        assert meeting.audio is not None
+        original_chunks = list(meeting.chunks)
+        write = recorder.write
+
+        def full_disk(state):
+            if state.chunks == [meeting.audio]:
+                raise OSError("disk full")
+            write(state)
+
+        with monkeypatch.context() as fault:
+            fault.setattr(recorder, "write", full_disk)
+            with pytest.raises(RuntimeError, match="Impossible d'enregistrer son état"):
+                recorder.stop_recording()
+
+        assert recorder.read().chunks == original_chunks
+        assert all(chunk.exists() for chunk in original_chunks)
+        recorder.stop_recording()
+        assert recorder.read().chunks == [meeting.audio]
+        assert not any(chunk.exists() for chunk in original_chunks)
+
+    def test_retry_reuses_a_single_chunk_already_renamed_by_the_encoder(
+        self, recorder, monkeypatch,
+    ):
+        meeting = recorder.start_recording("point")
+        assert meeting.audio is not None
+        first, = meeting.chunks
+        complete = first.read_bytes()
+        write = recorder.write
+        moves = []
+
+        def move_one(chunks, destination):
+            moves.append(list(chunks))
+            return chunks[0].replace(destination)
+
+        def full_disk(state):
+            if state.chunks == [meeting.audio]:
+                raise OSError("disk full")
+            write(state)
+
+        monkeypatch.setattr(recorder.audio_recorder, "wire_up", move_one)
+        with monkeypatch.context() as fault:
+            fault.setattr(recorder, "write", full_disk)
+            with pytest.raises(RuntimeError, match="Impossible d'enregistrer son état"):
+                recorder.stop_recording()
+
+        assert not first.exists() and meeting.audio.read_bytes() == complete
+        restarted = Recording(recorder.audio_recorder, recorder.audio_folder, recorder.state_file)
+        assert restarted.stop_recording().chunks == [meeting.audio]
+        assert meeting.audio.read_bytes() == complete
+        assert moves == [[first]]
+
+    def test_retry_does_not_adopt_an_existing_destination_unless_assembly_started(self, recorder):
+        meeting = recorder.start_recording("point")
+        assert meeting.audio is not None
+        first, = meeting.chunks
+        first.unlink()
+        meeting.audio.write_bytes(b"an older audio file")
+
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="est vide"):
+                recorder.stop_recording()
+        assert meeting.audio.read_bytes() == b"an older audio file"
+        assert not recorder.audio_recorder.assembles
 
     def test_reporting_opens_no_piece(self, recorder):
         recorder.start_recording("point")

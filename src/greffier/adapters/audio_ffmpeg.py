@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import platform
 import re
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -26,6 +25,19 @@ REPLAYABLE = frozenset({".wav", ".flac", ".mp3", ".m4a", ".ogg", ".opus", ".mp4"
 #: (a Popen collected with its process alive is a ResourceWarning). A stop
 #: from another process has only the pid, and polls it.
 _STARTED: dict[int, subprocess.Popen[bytes]] = {}
+
+
+def replay_finished(pid: int) -> bool:
+    """Poll the child through its owning handle and release it when it exits."""
+    if SYSTEM == "Windows":
+        from greffier.adapters.audio_windows import replay_finished as worker_finished
+
+        return worker_finished(pid)
+    encoder = _STARTED.get(pid)
+    if encoder is not None and encoder.poll() is None:
+        return False
+    _STARTED.pop(pid, None)
+    return True
 
 
 class FfmpegRecorder:
@@ -183,13 +195,16 @@ class FfmpegRecorder:
             listing.write_text(
                 "".join(f"file '{m.resolve()}'\n" for m in uniform), encoding="utf-8"
             )
-            stitched_one = atelier / "recolle.wav"
-            self._run_chain(
-                ["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(stitched_one)],
-                "recollage impossible",
-            )
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(stitched_one), str(destination))
+            # A move from the system temp volume can copy a partial WAV to the final name.
+            with tempfile.TemporaryDirectory(dir=destination.parent) as publication:
+                stitched_one = Path(publication) / "recolle.wav"
+                self._run_chain(
+                    ["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
+                     str(stitched_one)],
+                    "recollage impossible",
+                )
+                stitched_one.replace(destination)
         return destination
 
     def _run_chain(self, arguments: list[str], failure: str) -> None:
