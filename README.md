@@ -588,19 +588,20 @@ described one of them.
 ## Distributing
 
 ```sh
-uv build --wheel                     # produces dist/greffier-0.1.0-py3-none-any.whl
-pipx install dist/greffier-*.whl     # or pip install, in a dedicated environment
+uv build --wheel
+pipx install dist/greffier-*.whl
 ```
 
-The wheel holds the code only: the models are fetched on the first run of
-`tools/install.py`.
+The wheel is built under `dist/`. The installer and the first-launch guide
+download the models separately.
 
-Each tag also publishes three things to double-click, built by
-`.github/workflows/release.yml`: the macOS bundle, the Windows executable,
-and a Linux AppImage (`python3 tools/build_appimage.py --check` builds and
-runs it here: one file of 380 MB, marked executable, that opens the window
-on a machine with nothing else installed but ffmpeg; the models are fetched
-on first launch, which is what the first-launch guide says to do).
+The [release page](https://github.com/tanguychenier/greffier/releases/latest)
+lists the downloads and their sizes. Choose `Greffier-macos-intel.zip` for an
+Intel Mac or `Greffier-macos.zip` for Apple Silicon. On Windows, extract
+`Greffier-windows.zip` and open `Greffier.exe`. On x86-64 Linux, use the AppImage
+after marking it executable, or run the installer from `Greffier-linux.tar.gz`.
+The release builds and checks are defined in
+[`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 ## Development
 
@@ -648,12 +649,12 @@ knowingly.
 
 ## State
 
-The port from the original chain of scripts (`~/reunions/`, abandoned on
-2026-08-24) is finished: the eight batches are done and the whole chain runs end
-to end, tried on real meetings, on a synthetic fixture, and on public
-recordings. What is still open, a few minor defects and what has never met
-reality (Windows, live in-person), is detailed in
-[`docs/what-is-left.md`](docs/what-is-left.md).
+The port from the original scripts is complete. The pipeline has been tried
+on real meetings, public recordings and a synthetic reference meeting. Release
+checks run the packaged application and process that reference on macOS, Linux
+and Windows. Consult [runtime verification](docs/runtime-verification.md) for
+what these checks cover and what still requires a hardware trial. The dated
+notes in [`docs/what-is-left.md`](docs/what-is-left.md) record earlier findings.
 
 ## Driving it from a site
 
