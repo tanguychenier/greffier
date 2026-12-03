@@ -1959,7 +1959,7 @@ def back_up(
             archive = destination / f"{restore_from}.tar.gz"
         try:
             handed = job.restore(archive, config.paths.data, overwrite)
-        except (FileNotFoundError, FileExistsError) as trouble:
+        except OSError as trouble:
             typer.secho(f"✗ {trouble}", fg=typer.colors.RED, err=True)
             raise typer.Exit(1) from trouble
         typer.secho(f"✓ restauré : {', '.join(handed)}", fg=typer.colors.GREEN)

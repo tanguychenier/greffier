@@ -814,3 +814,17 @@ class TestBackingUpAndRestoring:
         settings, _ = machine
         answered = _run(settings, "sauvegarder", "--restaurer", str(tmp_path / "absente.tar.gz"))
         assert answered.exit_code == 1
+
+    def test_restoring_a_damaged_archive_reports_that_nothing_changed(self, machine, tmp_path):
+        settings, data = machine
+        name = a_meeting(data)
+        old = data / "reunions" / f"{name}.json"
+        original = old.read_bytes()
+        broken = tmp_path / "corrompue.tar.gz"
+        broken.write_bytes(b"ce fichier n'est pas une archive gzip")
+        refused = _run(
+            settings, "sauvegarder", "--restaurer", str(broken), "--ecraser",
+        )
+        assert refused.exit_code == 1
+        assert "Archive illisible ou incomplète" in _out(refused)
+        assert old.read_bytes() == original

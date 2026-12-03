@@ -4,7 +4,10 @@ A backup nobody ever restored is a hypothesis. These tests play the journey out
 **and** back.
 """
 
+import io
+import tarfile
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -34,6 +37,15 @@ def lay_out_the_config(root):
     for file in ("config.toml", "contexte.toml", "sujets.toml"):
         (root / file).write_text(f"# {file}\n", encoding="utf-8")
     return root
+
+
+def archive_with(path, *entries):
+    with tarfile.open(path, "w:gz") as archive:
+        for name, value in entries:
+            member = tarfile.TarInfo(name)
+            member.size = len(value)
+            archive.addfile(member, io.BytesIO(value))
+    return path
 
 
 class TestWhatIsCarriedAway:
@@ -101,6 +113,115 @@ class TestRestoring:
     def test_a_missing_archive_says_so(self, tmp_path):
         with pytest.raises(FileNotFoundError, match="introuvable"):
             restore(tmp_path / "jamais.tar.gz", tmp_path / "ailleurs")
+
+    def test_conflicting_file_types_do_not_overwrite_an_earlier_meeting(self, tmp_path):
+        data = tmp_path / "donnees"
+        original = data / "reunions" / "reunion.json"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"une reunion conservee")
+        (data / "transcriptions" / "piece.txt").mkdir(parents=True)
+        backup = archive_with(
+            tmp_path / "backup.tar.gz",
+            ("reunions/reunion.json", b"un remplacement"),
+            ("transcriptions/piece.txt", b"une transcription"),
+        )
+        with pytest.raises(FileExistsError, match="incompatibles"):
+            restore(backup, data, overwrite=True)
+        assert original.read_bytes() == b"une reunion conservee"
+        assert (data / "transcriptions" / "piece.txt").is_dir()
+        assert not list(data.glob(".greffier-restauration-*"))
+
+    def test_a_corrupt_gzip_trailer_is_refused_before_replacing_a_file(self, tmp_path):
+        data = tmp_path / "donnees"
+        original = data / "reunions" / "reunion.json"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"une reunion conservee")
+        backup = archive_with(
+            tmp_path / "backup.tar.gz", ("reunions/reunion.json", b"un remplacement"),
+        )
+        compressed = bytearray(backup.read_bytes())
+        compressed[-8] ^= 0xFF
+        backup.write_bytes(compressed)
+        with pytest.raises(OSError, match="Archive illisible ou incomplète"):
+            restore(backup, data, overwrite=True)
+        assert original.read_bytes() == b"une reunion conservee"
+        assert not list(data.glob(".greffier-restauration-*"))
+
+    def test_a_late_write_failure_restores_old_files_and_removes_new_ones(
+        self, tmp_path, monkeypatch,
+    ):
+        data = tmp_path / "donnees"
+        first = data / "reunions" / "a.json"
+        last = data / "transcriptions" / "z.txt"
+        for path in (first, last):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"avant")
+        backup = archive_with(
+            tmp_path / "backup.tar.gz",
+            ("conversations/nouvelle.jsonl", b"neuve"),
+            ("reunions/a.json", b"apres"),
+            ("transcriptions/z.txt", b"apres"),
+        )
+        replace = Path.replace
+
+        def refusing(source, target):
+            if source.parent.parent.name == "archive" and target == last:
+                raise OSError("disque indisponible")
+            return replace(source, target)
+
+        monkeypatch.setattr(Path, "replace", refusing)
+        with pytest.raises(OSError, match="disque indisponible"):
+            restore(backup, data, overwrite=True)
+        assert first.read_bytes() == last.read_bytes() == b"avant"
+        assert not (data / "conversations").exists()
+        assert not list(data.glob(".greffier-restauration-*"))
+
+    def test_an_incomplete_rollback_keeps_the_recovery_copy(self, tmp_path, monkeypatch):
+        data = tmp_path / "donnees"
+        old = data / "reunions" / "a.json"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"avant")
+        backup = archive_with(
+            tmp_path / "backup.tar.gz",
+            ("reunions/a.json", b"apres"),
+            ("reunions/z.json", b"neuve"),
+        )
+        replace = Path.replace
+
+        def refusing(source, target):
+            if target == old.with_name("z.json") or source.parent.parent.name == "originaux":
+                raise OSError("disque indisponible")
+            return replace(source, target)
+
+        monkeypatch.setattr(Path, "replace", refusing)
+        with pytest.raises(OSError, match="Copies conservées"):
+            restore(backup, data, overwrite=True)
+        (workspace,) = data.glob(".greffier-restauration-*")
+        assert (workspace / "originaux" / "reunions" / "a.json").read_bytes() == b"avant"
+
+    def test_overwriting_keeps_files_absent_from_the_backup(self, tmp_path):
+        data = tmp_path / "donnees"
+        restored = data / "reunions" / "restauree.json"
+        untouched = data / "reunions" / "autre.json"
+        restored.parent.mkdir(parents=True)
+        restored.write_bytes(b"avant")
+        untouched.write_bytes(b"une autre reunion")
+        backup = archive_with(
+            tmp_path / "backup.tar.gz", ("reunions/restauree.json", b"apres"),
+        )
+        assert restore(backup, data, overwrite=True) == ["reunions"]
+        assert restored.read_bytes() == b"apres"
+        assert untouched.read_bytes() == b"une autre reunion"
+
+    def test_an_existing_top_level_file_is_also_protected_without_overwrite(self, tmp_path):
+        data = tmp_path / "donnees"
+        data.mkdir()
+        old = data / "note.txt"
+        old.write_bytes(b"avant")
+        backup = archive_with(tmp_path / "backup.tar.gz", ("note.txt", b"apres"))
+        with pytest.raises(FileExistsError, match="rien n'a été touché"):
+            restore(backup, data)
+        assert old.read_bytes() == b"avant"
 
 
 class TestKeepingOnlySoMany:
