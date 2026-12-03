@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
 import urllib.error
@@ -284,6 +285,8 @@ class TestTheArtefactForThisSystem:
              "browser_download_url": "https://exemple/Greffier-windows.zip"},
             {"name": "Greffier-linux.tar.gz",
              "browser_download_url": "https://exemple/Greffier-linux.tar.gz"},
+            {"name": updates.APPIMAGE_ASSET,
+             "browser_download_url": f"https://exemple/{updates.APPIMAGE_ASSET}"},
         ],
     }
 
@@ -299,11 +302,24 @@ class TestTheArtefactForThisSystem:
     ):
         monkeypatch.setattr(updates.platform, "system", lambda: system)
         monkeypatch.setattr(updates.platform, "machine", lambda: processor)
+        monkeypatch.delenv("APPIMAGE", raising=False)
         answer(monkeypatch, self.PUBLICATION)
         verdict = updates.check()
         assert verdict.artefact_name == expected
         assert verdict.artefact.endswith(expected)
         assert verdict.downloadable
+
+    @pytest.mark.parametrize(("processor", "expected"), [
+        ("x86_64", updates.APPIMAGE_ASSET),
+        ("aarch64", "Greffier-linux.tar.gz"),
+    ])
+    @pytest.mark.usefixtures("installed_0_2_0")
+    def test_running_appimage_selects_its_build(self, monkeypatch, tmp_path, processor, expected):
+        monkeypatch.setattr(updates.platform, "system", lambda: "Linux")
+        monkeypatch.setattr(updates.platform, "machine", lambda: processor)
+        monkeypatch.setenv("APPIMAGE", str(tmp_path / "running.AppImage"))
+        answer(monkeypatch, self.PUBLICATION)
+        assert updates.check().artefact_name == expected
 
     @pytest.mark.usefixtures("installed_0_2_0")
     def test_an_intel_mac_never_takes_the_apple_silicon_bundle(
@@ -348,6 +364,7 @@ class TestTheArtefactForThisSystem:
     def test_a_malformed_entry_does_not_hide_the_archives_after_it(self, monkeypatch):
         monkeypatch.setattr(updates.platform, "system", lambda: "Linux")
         monkeypatch.setattr(updates.platform, "machine", lambda: "x86_64")
+        monkeypatch.delenv("APPIMAGE", raising=False)
         assets = ["Greffier-linux.tar.gz", *self.PUBLICATION["assets"]]  # type: ignore[misc]
         answer(monkeypatch, {**self.PUBLICATION, "assets": assets})
         assert updates.check().artefact_name == "Greffier-linux.tar.gz"
@@ -607,6 +624,39 @@ class TestAnUpdateLosesNothing:
             extracted = workshop / "contenu" / "Greffier" / "LISEZ-MOI.txt"
             assert extracted.read_text(encoding="utf-8") == "version publiée"
             assert not (workshop / asset).exists()
+
+    @pytest.mark.parametrize("corrupted", [False, True])
+    def test_appimage_is_verified_and_returned_as_an_executable_file(
+        self, monkeypatch, tmp_path, corrupted,
+    ):
+        active = tmp_path / "installed.AppImage"
+        active.write_bytes(b"version en cours")
+        monkeypatch.setenv("APPIMAGE", str(active))
+        monkeypatch.setattr(updates.platform, "system", lambda: "Linux")
+        payload = b"nouvelle version"
+        asset = updates.APPIMAGE_ASSET
+        verdict = updates.Verdict(
+            installed="0.3.0", available="0.4.0", artefact=f"https://exemple/{asset}",
+            artefact_name=asset, artefact_sha256=hashlib.sha256(payload).hexdigest(),
+        )
+        answer_bytes(monkeypatch, payload + b"alteration" if corrupted else payload)
+        workshop = tmp_path / "atelier"
+        workshop.mkdir()
+        monkeypatch.setattr(updates.tempfile, "mkdtemp", lambda **_options: workshop)
+
+        ready, where_or_why = updates.install_from_release(verdict)
+
+        assert active.read_bytes() == b"version en cours"
+        if corrupted:
+            assert not ready and "SHA-256" in where_or_why
+            assert not workshop.exists()
+        else:
+            staged = workshop / asset
+            assert ready and where_or_why == str(staged)
+            assert staged.read_bytes() == payload
+            if os.name == "posix":
+                assert staged.stat().st_mode & stat.S_IXUSR
+            assert not (workshop / "contenu").exists()
 
 
 class TestTheBundleOfThisProcess:

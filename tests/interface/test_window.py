@@ -7,14 +7,53 @@ showing, and that is precisely where the misreadings happen.
 
 from __future__ import annotations
 
+import platform
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
+
+import pytest
 
 from greffier.interface.readable import button_grid as _grille
 from greffier.interface.readable import clock as _clock
 from greffier.interface.readable import dot_marker as _mark
 from greffier.interface.readable import live_state_line as _live_state_line
 from greffier.interface.readable import readable_subject as _readable_subject
+
+
+@pytest.mark.parametrize(("system", "asset", "instruction"), [
+    ("Windows", "Greffier-windows.zip", "Greffier.exe"),
+    ("Linux", "Greffier-x86_64.AppImage", "remplacez l'ancien AppImage"),
+    ("Linux", "Greffier-linux.tar.gz", "python3 tools/install.py"),
+])
+def test_staged_updates_are_described_as_manual(monkeypatch, system, asset, instruction):
+    pytest.importorskip("tkinter")
+    from greffier.adapters.updates import Verdict
+    from greffier.interface import asking
+    from greffier.interface.window import Window
+
+    prompts = []
+    messages = []
+    closed = []
+
+    def confirm(_title, message):
+        prompts.append(message)
+        return True
+
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setattr(asking, "ask_yes_no", confirm)
+    fake = SimpleNamespace(
+        NOTHING_IS_LOST="",
+        _paint_the_turn=lambda _who, message: messages.append(message),
+        _close_for_the_update=lambda: closed.append(True),
+        _run_job=lambda job: job.done((True, "/test/update"), None),
+    )
+    verdict = Verdict(installed="0.3.0", available="0.4.0", artefact_name=asset)
+    Window._install_from_the_binary(fake, verdict)
+    assert "manuellement" in prompts[0]
+    assert "se relancer" not in prompts[0]
+    assert instruction in messages[0] and "/test/update" in messages[0]
+    assert not closed
 
 
 class TestTheClock:

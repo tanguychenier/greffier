@@ -8,6 +8,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,8 @@ REPOSITORY = "tanguychenier/greffier"
 TIMEOUT = 5.0
 
 DOWNLOAD_DELAY = 600.0
+
+APPIMAGE_ASSET = "Greffier-x86_64.AppImage"
 
 ARTEFACTS = {
     "Darwin": "Greffier-macos.zip",
@@ -325,7 +328,12 @@ def install_from_release(
             digest = hashlib.file_digest(source, "sha256").hexdigest()
         if digest != verdict.artefact_sha256:
             return (False, "l'empreinte SHA-256 ne correspond pas à l'archive publiée")
-        on_mac = platform.system() == "Darwin"
+        system = platform.system()
+        if system == "Linux" and verdict.artefact_name == APPIMAGE_ASSET:
+            archive.chmod(stat.S_IMODE(archive.stat().st_mode) | stat.S_IXUSR)
+            ready = True
+            return (True, str(archive))
+        on_mac = system == "Darwin"
         destination = atelier / "contenu"
         opened, unpack_error = unpack(archive, destination, native_bundle=on_mac)
         if not opened:
@@ -429,8 +437,7 @@ def check(store: str = REPOSITORY, timeout: float = TIMEOUT) -> Verdict:
 def _artifact_for_this_system(publication: dict[str, Any]) -> tuple[str, str, str]:
     """The name, address and SHA-256 of the artifact for this system.
 
-    The right one and no other: all three hang off the same release, and a Windows
-    archive installed on a Mac would produce nothing that launches.
+    A release carries several distributions, which are not interchangeable.
     """
     expected = _artifact_name_for_this_machine()
     if not expected:
@@ -447,4 +454,7 @@ def _artifact_for_this_system(publication: dict[str, Any]) -> tuple[str, str, st
 
 def _artifact_name_for_this_machine() -> str:
     system = platform.system()
-    return ARTEFACTS_BY_PROCESSOR.get((system, platform.machine()), ARTEFACTS.get(system, ""))
+    processor = platform.machine()
+    if system == "Linux" and processor == "x86_64" and os.environ.get("APPIMAGE"):
+        return APPIMAGE_ASSET
+    return ARTEFACTS_BY_PROCESSOR.get((system, processor), ARTEFACTS.get(system, ""))

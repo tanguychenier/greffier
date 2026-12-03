@@ -1429,23 +1429,27 @@ class Window:
         self._close_for_the_update()
 
     def _install_from_the_binary(self, verdict: Any) -> None:
-        """Downloads the archive published for this system, then swaps the bundle."""
+        """Downloads the release asset and hands off installation as appropriate."""
         import platform
 
         from greffier.adapters.updates import (
+            APPIMAGE_ASSET,
             install_from_release,
         )
 
+        system = platform.system()
+        on_appimage = verdict.artefact_name == APPIMAGE_ASSET
+        prompt = (
+            "Greffier va se fermer puis se relancer sur la nouvelle version."
+            if system == "Darwin"
+            else "Installez ensuite la nouvelle version manuellement."
+        )
         if not asking.ask_yes_no(
             "Greffier",
-            f"{verdict.say()}\n\nTélécharger « {verdict.artefact_name} » et "
-            "l'installer ? Greffier va se fermer puis se relancer sur la "
-            "nouvelle version.\n\n"
-            f"{self.NOTHING_IS_LOST}",
+            f"{verdict.say()}\n\nTélécharger « {verdict.artefact_name} » ? "
+            f"{prompt}\n\n{self.NOTHING_IS_LOST}",
         ):
             return
-
-        on_mac = platform.system() == "Darwin"
 
         def do_it(say: Callable[[str], None]) -> Any:
             def progress(received: int, total: int) -> None:
@@ -1466,14 +1470,24 @@ class Window:
             if not launched:
                 asking.complain("Greffier", f"Mise à jour impossible : {where}")
                 return
-            if not on_mac:
-                self._paint_the_turn("greffier", (
-                    f"La version {verdict.available} est téléchargée dans "
-                    f"{where}. Ferme Greffier, remplace le dossier de "
-                    f"l'application par celui-là, et relance. {self.NOTHING_IS_LOST}"
-                ))
+            if system == "Darwin":
+                self._close_for_the_update()
                 return
-            self._close_for_the_update()
+            if on_appimage:
+                action = "Fermez Greffier, remplacez l'ancien AppImage par ce fichier et ouvrez-le."
+            elif system == "Windows":
+                action = (
+                    "Fermez Greffier, remplacez votre dossier Greffier par le dossier Greffier "
+                    "extrait et ouvrez Greffier.exe."
+                )
+            else:
+                action = (
+                    "Fermez Greffier puis lancez « python3 tools/install.py » "
+                    "depuis le dossier greffier extrait."
+                )
+            self._paint_the_turn("greffier", (
+                f"Version {verdict.available} téléchargée dans « {where} ». {action}"
+            ))
 
         self._run_job(Job(caption="mise à jour", do_it=do_it, done=done))
 
