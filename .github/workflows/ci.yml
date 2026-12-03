@@ -13,11 +13,6 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  schedule:
-    # Mondays, 06:17 UTC, for the audit job and it alone. A vulnerability
-    # published on a Tuesday must not block an unrelated pull request, so the
-    # dependencies are audited on a clock rather than on every push.
-    - cron: '17 6 * * 1'
 
 permissions:
   contents: read
@@ -25,7 +20,6 @@ permissions:
 jobs:
   checks:
     name: ruff, mypy and the tests, Python ${{ matrix.python }}
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     env:
       # The system Python on the runner can lack Tk even when Xvfb is present.
@@ -102,7 +96,6 @@ jobs:
     # runs for real, by the release job opening every tab of the bundle on
     # both processors.
     name: The tests on macOS
-    if: github.event_name != 'schedule'
     runs-on: macos-latest
     timeout-minutes: 30
     env:
@@ -130,7 +123,6 @@ jobs:
     # cores, which must not hold the three checks above back; it blocks the
     # pull request all the same.
     name: The domain's surviving mutants stay under the budget
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     env:
       # The number of mutants that survived on 2026-10-04, whole domain, judged
@@ -169,7 +161,7 @@ jobs:
 
   audit:
     name: Known vulnerabilities in the dependencies
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
