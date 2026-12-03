@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -51,6 +53,7 @@ class Verdict:
     trouble: str = ""
     artefact: str = ""
     artefact_name: str = ""
+    artefact_sha256: str = ""
 
     @property
     def downloadable(self) -> bool:
@@ -206,7 +209,7 @@ def download(
         return (False, "archive vide")
     return (True, str(target))
 
-def unpack(archive: Path, folder: Path) -> tuple[bool, str]:
+def unpack(archive: Path, folder: Path, *, native_bundle: bool = False) -> tuple[bool, str]:
     """Opens the archive into a folder. Returns the path of what it holds."""
     import tarfile
     import zipfile
@@ -218,22 +221,28 @@ def unpack(archive: Path, folder: Path) -> tuple[bool, str]:
                 escaping = next((m for m in z.namelist() if _escapes(folder, m)), "")
                 if escaping:
                     return (False, f"l'archive écrit hors du dossier : {escaping}")
-                z.extractall(folder)  # noqa: S202  # every name was checked by _escapes
+                if not native_bundle:
+                    z.extractall(folder)  # noqa: S202  # every name was checked by _escapes
+            if native_bundle:
+                # The verified release archive was created by ditto. The
+                # generic ZIP extractor drops executable bits and symlinks.
+                subprocess.run(["/usr/bin/ditto", "-x", "-k", str(archive), str(folder)],
+                               capture_output=True, check=True, timeout=DOWNLOAD_DELAY)
         elif archive.name.endswith((".tar.gz", ".tgz")):
             with tarfile.open(archive) as a:
                 a.extractall(folder, filter="data")
         else:
             return (False, f"format inconnu : {archive.name}")
-    except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as trouble:
+    except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile,
+            tarfile.TarError) as trouble:
         return (False, str(trouble))
     return (True, str(folder))
 
 def _escapes(folder: Path, member: str) -> bool:
     """Would this zip member land outside the folder once extracted?
 
-    The release is downloaded without a checksum, so the archive is trusted only
-    once every member has passed here. `ZipFile.extractall` does strip a leading
-    slash and the ".." components, but silently, and it knows nothing of a symbolic
+    `ZipFile.extractall` does strip a leading slash and the ".." components,
+    but silently, and it knows nothing of a symbolic
     link already sitting in the folder. The name is read in both spellings because
     a zip written on Windows may carry a drive letter or backslashes that a POSIX
     path would take for one plain file name.
@@ -248,6 +257,8 @@ set -u
 exec >>"$3" 2>&1
 echo "=== mise a jour binaire lancee le $(date '+%Y-%m-%d %H:%M:%S') ==="
 NEUF="$1"; PID="$2"; APP="$4"
+ATELIER="$5"
+trap 'rm -rf "$ATELIER"' EXIT
 for _ in $(seq 1 120); do
   kill -0 "$PID" 2>/dev/null || break
   sleep 0.5
@@ -259,7 +270,10 @@ fi
 [ -d "$NEUF" ] || { echo "x le paquet telecharge est introuvable"; exit 1; }
 DE_COTE="$APP.precedent"
 rm -rf "$DE_COTE"
-mv "$APP" "$DE_COTE" 2>/dev/null || true
+if ! mv "$APP" "$DE_COTE"; then
+  echo "x impossible de mettre l'ancienne version de cote"
+  exit 1
+fi
 if ! mv "$NEUF" "$APP"; then
   echo "x remplacement impossible, ancienne version remise"
   mv "$DE_COTE" "$APP" 2>/dev/null || true
@@ -295,34 +309,61 @@ def install_from_release(
     """
     if not verdict.downloadable:
         return (False, "aucun binaire publié pour ce système")
-    atelier = Path(tempfile.mkdtemp(prefix="greffier-maj."))
-    archive = atelier / verdict.artefact_name
-    received, where_ = download(verdict.artefact, archive, progress=progress)
-    if not received:
-        return (False, where_)
-    opened, trouble = unpack(archive, atelier / "contenu")
-    if not opened:
-        return (False, trouble)
+    if not verdict.artefact_sha256:
+        return (False, "l'empreinte SHA-256 de l'archive est introuvable")
+    try:
+        atelier = Path(tempfile.mkdtemp(prefix="greffier-maj."))
+    except OSError as trouble:
+        return (False, str(trouble))
+    ready = False
+    try:
+        archive = atelier / verdict.artefact_name
+        received, where_ = download(verdict.artefact, archive, progress=progress)
+        if not received:
+            return (False, where_)
+        with archive.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        if digest != verdict.artefact_sha256:
+            return (False, "l'empreinte SHA-256 ne correspond pas à l'archive publiée")
+        on_mac = platform.system() == "Darwin"
+        destination = atelier / "contenu"
+        opened, trouble = unpack(archive, destination, native_bundle=on_mac)
+        if not opened:
+            return (False, trouble)
+        archive.unlink()
+        result = _start_bundle_update(atelier, argv0) if on_mac else (True, str(destination))
+        ready = result[0]
+        return result
+    except OSError as trouble:
+        return (False, str(trouble))
+    finally:
+        if not ready:
+            shutil.rmtree(atelier, ignore_errors=True)
 
-    if platform.system() != "Darwin":
-        return (True, str(atelier / "contenu"))
 
-    packages = list((atelier / "contenu").glob("*.app"))
-    if not packages:
-        return (False, "l'archive ne contient pas d'application")
+def _start_bundle_update(atelier: Path, argv0: str) -> tuple[bool, str]:
+    package = atelier / "contenu" / "Greffier.app"
+    executable = package / "Contents" / "MacOS" / "Greffier"
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        return (False, "l'archive ne contient pas d'application Greffier exécutable")
+    try:
+        subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(package)],
+                       capture_output=True, check=True, timeout=60)
+    except subprocess.SubprocessError:
+        return (False, "la signature du paquet macOS est invalide")
     app = bundle_of_this_process(argv0)
     if app is None:
         return (False, "cette version ne tourne pas depuis un paquet")
 
     log = Path.home() / "Library" / "Logs" / "Greffier-maj.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    script = Path(tempfile.gettempdir()) / "greffier-maj-binaire.sh"
+    script = atelier / "mise-a-jour.sh"
     script.write_text(_BINARY_RELAY, encoding="utf-8")
     script.chmod(0o755)
     try:
         subprocess.Popen(
-            ["/bin/bash", str(script), str(packages[0]), str(os.getpid()),
-             str(log), str(app)],
+            ["/bin/bash", str(script), str(package), str(os.getpid()),
+             str(log), str(app), str(atelier)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True,
         )
@@ -375,30 +416,34 @@ def check(store: str = REPOSITORY, timeout: float = TIMEOUT) -> Verdict:
         return Verdict(installed=installed, trouble="version publiée sans étiquette")
     if not is_newer(label, installed):
         return Verdict(installed=installed)
-    name, url = _artifact_for_this_system(content)
+    name, url, sha256 = _artifact_for_this_system(content)
     return Verdict(
         installed=installed,
         available=label.lstrip("v"),
         address=str(content.get("html_url", "")),
         artefact=url,
         artefact_name=name,
+        artefact_sha256=sha256,
     )
 
-def _artifact_for_this_system(publication: dict[str, Any]) -> tuple[str, str]:
-    """The name and address of the artifact that suits this system.
+def _artifact_for_this_system(publication: dict[str, Any]) -> tuple[str, str, str]:
+    """The name, address and SHA-256 of the artifact for this system.
 
     The right one and no other: all three hang off the same release, and a Windows
     archive installed on a Mac would produce nothing that launches.
     """
     expected = _artifact_name_for_this_machine()
     if not expected:
-        return ("", "")
+        return ("", "", "")
     for piece in publication.get("assets") or []:
         if not isinstance(piece, dict):
             continue
         if str(piece.get("name", "")) == expected:
-            return (expected, str(piece.get("browser_download_url", "")))
-    return ("", "")
+            url = piece.get("browser_download_url")
+            digest = re.fullmatch(r"sha256:([a-f0-9]{64})", str(piece.get("digest", "")), re.I)
+            return (expected, url if isinstance(url, str) else "",
+                    digest[1].lower() if digest else "")
+    return ("", "", "")
 
 def _artifact_name_for_this_machine() -> str:
     system = platform.system()
