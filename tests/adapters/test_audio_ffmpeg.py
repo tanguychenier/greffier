@@ -58,6 +58,25 @@ class TestStitchingTheChunks:
         whole = FfmpegRecorder("default", 60).wire_up([first, empty], tmp_path / "a.wav")
         assert abs(sf.info(str(whole)).duration - 0.5) < 0.02
 
+    def test_concat_output_is_staged_on_the_destination_volume(self, tmp_path, monkeypatch):
+        first, second = tone(tmp_path / "a-01.wav"), tone(tmp_path / "a-02.wav")
+        destination = tmp_path / "complete" / "a.wav"
+        destination.parent.mkdir()
+        destination.write_bytes(b"previous audio")
+        recorder = FfmpegRecorder("default", 60)
+
+        def failed_assembly(arguments, failure):
+            output = Path(arguments[-1])
+            assert output.parent.parent == destination.parent
+            output.write_bytes(b"part of the next recording")
+            raise RuntimeError(failure)
+
+        monkeypatch.setattr(recorder, "_run_chain", failed_assembly)
+        with pytest.raises(RuntimeError, match="recollage impossible"):
+            recorder.wire_up([first, second], destination)
+        assert destination.read_bytes() == b"previous audio"
+        assert list(destination.parent.iterdir()) == [destination]
+
     def test_with_nothing_usable_it_says_so(self, tmp_path):
         with pytest.raises(RuntimeError, match="aucun morceau exploitable"):
             FfmpegRecorder("default", 60).wire_up([tmp_path / "absent.wav"], tmp_path / "a.wav")

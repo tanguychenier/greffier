@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import platform
 import re
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -183,13 +182,16 @@ class FfmpegRecorder:
             listing.write_text(
                 "".join(f"file '{m.resolve()}'\n" for m in uniform), encoding="utf-8"
             )
-            stitched_one = atelier / "recolle.wav"
-            self._run_chain(
-                ["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(stitched_one)],
-                "recollage impossible",
-            )
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(stitched_one), str(destination))
+            # A move from the system temp volume can copy a partial WAV to the final name.
+            with tempfile.TemporaryDirectory(dir=destination.parent) as publication:
+                stitched_one = Path(publication) / "recolle.wav"
+                self._run_chain(
+                    ["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
+                     str(stitched_one)],
+                    "recollage impossible",
+                )
+                stitched_one.replace(destination)
         return destination
 
     def _run_chain(self, arguments: list[str], failure: str) -> None:

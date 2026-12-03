@@ -20,6 +20,8 @@ from greffier.domain.models import Phase
 from greffier.domain.texts import short_voiceprint
 from greffier.ports import outbound
 
+_ASSEMBLING = "Assemblage de l'enregistrement…"
+
 
 def _identifier(name: str, horodatage: datetime) -> str:
     """A readable, sortable file name: the date first."""
@@ -115,14 +117,14 @@ class Recording:
     def _is_alive(self, pid: int | None) -> bool:
         return (self._process_alive or _alive)(pid)
 
-    def read(self) -> RecorderState:
+    def _saved_state(self) -> RecorderState:
         if not self.state_file.exists():
             return RecorderState()
         try:
             content = json.loads(self.state_file.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             return RecorderState()
-        state = RecorderState(
+        return RecorderState(
             phase=Phase(content.get("phase", Phase.REST.value)),
             message=content.get("message", ""),
             name=content.get("nom", ""),
@@ -143,6 +145,9 @@ class Recording:
             ),
             previous_output=content.get("sortie_precedente", ""),
         )
+
+    def read(self) -> RecorderState:
+        state = self._saved_state()
         if state.phase.in_progress and not self._is_alive(state.pid):
             was_recording = state.phase in (Phase.RECORDING, Phase.PAUSE)
             state.phase = Phase.FAILURE
@@ -281,9 +286,11 @@ class Recording:
         return state
 
     def stop_recording(self) -> RecorderState:
-        state = self.read()
+        state = self._saved_state()
         if state.audio is None:
             raise RuntimeError("Aucun enregistrement à arrêter.")
+        retry = (state.phase is Phase.FINALISING and state.pid is None
+                 and state.message == _ASSEMBLING)
         # Published before the wait, not after. Stopping the encoder cleanly
         # takes as long as it takes -- it has to close its own file, or the wav
         # is left without a header -- and up to fifteen seconds were measured.
@@ -292,27 +299,47 @@ class Recording:
         # not to have been taken. A meeting ends when the button is pressed,
         # not when the encoder has caught up.
         state.phase = Phase.FINALISING
-        state.message = "Fin de la réunion, écriture du fichier…"
-        state.ended_at = datetime.now(UTC)
+        if not retry:
+            state.message = "Fin de la réunion, écriture du fichier…"
+        state.ended_at = state.ended_at or datetime.now(UTC)
         self.write(state)
         if state.pid is not None and self._is_alive(state.pid):
             self.audio_recorder.stop_recording(state.pid)
         state.pid = None
-        state.message = "Enregistrement arrêté."
-        self.write(state)
         chunks = [m for m in (state.chunks or [state.audio]) if m is not None]
         useful_ones = [m for m in chunks if m.exists() and m.stat().st_size > 0]
+        # A single chunk is renamed, so only its intended destination may remain.
+        if (retry and not any(chunk.exists() for chunk in chunks) and state.audio not in chunks
+                and state.audio.is_file() and state.audio.stat().st_size > 0):
+            useful_ones = [state.audio]
         if not useful_ones:
+            self.write(state)
             raise RuntimeError(
                 f"{state.audio} est vide. Vérifie l'autorisation micro et le "
                 "périphérique d'entrée."
             )
-        if len(useful_ones) > 1:
-            state.message = f"Enregistrement arrêté, {len(useful_ones)} morceaux recollés."
-        self.audio_recorder.wire_up(useful_ones, state.audio)
+        if useful_ones != [state.audio]:
+            state.message = _ASSEMBLING
+            self.write(state)
+            self.audio_recorder.wire_up(useful_ones, state.audio)
+        # A retry must use the full WAV even if removing its source chunks is interrupted.
+        state.message = (f"Enregistrement arrêté, {len(useful_ones)} morceaux recollés."
+                         if len(useful_ones) > 1 else "Enregistrement arrêté.")
+        state.chunks = [state.audio]
+        try:
+            self.write(state)
+        except OSError as trouble:
+            raise RuntimeError(
+                f"L'enregistrement est conservé dans « {state.audio} ». "
+                f"Impossible d'enregistrer son état : {trouble.strerror or trouble}"
+            ) from trouble
         for chunk in chunks:
             if chunk != state.audio:
-                chunk.unlink(missing_ok=True)
-        state.chunks = [state.audio]
-        self.write(state)
+                try:
+                    chunk.unlink(missing_ok=True)
+                except OSError as trouble:
+                    raise RuntimeError(
+                        f"L'enregistrement est conservé dans « {state.audio} ». "
+                        f"Impossible de supprimer « {chunk.name} » : {trouble.strerror or trouble}"
+                    ) from trouble
         return state
