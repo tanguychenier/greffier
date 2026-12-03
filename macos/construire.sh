@@ -149,7 +149,11 @@ rm -rf "$SITE"/pip "$SITE"/pip-*.dist-info
 
 echo "→ Greffier et ses dépendances"
 # Installation ordinaire, pas éditable : le code est copié dans le paquet.
-uv pip install --quiet --python "$EXECUTABLE" "$DEPOT"
+# Package the same runtime versions that the dependency audit examines.
+CONSTRAINTS="$ATELIER/runtime-constraints.txt"
+uv export --project "$DEPOT" --locked --no-default-groups --no-emit-project \
+  --no-hashes --format requirements-txt --output-file "$CONSTRAINTS" >/dev/null
+uv pip install --quiet --python "$EXECUTABLE" --constraints "$CONSTRAINTS" "$DEPOT"
 # Les lanceurs que uv pose dans Contents/bin (greffier, f2py, tqdm…) portent
 # en première ligne l'interpréteur de l'atelier, effacé à la sortie : ils ne
 # s'exécutaient nulle part, constaté dans le paquet Intel de la 0.3.33.
