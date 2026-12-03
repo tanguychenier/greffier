@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from math import isfinite
+from math import inf, isfinite
 from typing import TYPE_CHECKING
 
 from greffier.domain.doubt import is_unsure
@@ -35,7 +35,7 @@ def render_recap(meeting: StoredMeeting, profile: LanguageProfile) -> str:
     excluded = 0
     ordered = sorted(
         meeting.utterances, key=lambda one: (
-            one.span.start if isfinite(one.span.start) else float("inf")
+            one.span.start if isfinite(one.span.start) else inf
         )
     )
     for utterance in ordered:
@@ -49,7 +49,7 @@ def render_recap(meeting: StoredMeeting, profile: LanguageProfile) -> str:
         if is_unsure(utterance):
             excluded += 1
             continue
-        name = meeting.names.get(utterance.voice or "")
+        name = meeting.names.get(utterance.voice) if utterance.voice else None
         speaker = f"{_literal(name)} (locuteur)" if name else "locuteur non nommé"
         section.append(
             f"- **{_timestamp(utterance.span.start)} · {speaker}** — « {_literal(text)} »"

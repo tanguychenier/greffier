@@ -34,12 +34,16 @@ def test_quotes_markers_and_questions_without_assigning_action_to_the_speaker():
     )
     note = render_recap(meeting, FRENCH)
 
-    assert note.startswith(r"# Relevé local · Point \<recette\>")
-    assert "à vérifier" in note
-    assert "00:00:32 · Élodie (locuteur)** — « Je prends la relecture. »" in note
-    assert "01:01:01 · Élodie (locuteur)** — « On retient l'option B. »" in note
-    assert note.index("00:00:32") < note.index("01:01:01")
-    assert "00:01:03 · locuteur non nommé** — « Est-ce que cela suffit ? »" in note
+    assert note == (
+        r"# Relevé local · Point \<recette\>" "\n\n"
+        "Passages repérés dans la transcription par leur formulation, à relire avant tout suivi. "
+        "Le nom reprend le locuteur indiqué par la transcription.\n\n"
+        "## Formulations de décision ou de suivi à vérifier\n\n"
+        "- **00:00:32 · Élodie (locuteur)** — « Je prends la relecture. »\n"
+        "- **01:01:01 · Élodie (locuteur)** — « On retient l'option B. »\n\n"
+        "## Questions entendues\n\n"
+        "- **00:01:03 · locuteur non nommé** — « Est-ce que cela suffit ? »\n"
+    )
     assert "Alex" not in note
     assert "Échéance" not in note and "Responsable" not in note
     assert str(meeting.audio) not in note
@@ -51,20 +55,41 @@ def test_only_detection_never_means_nothing_was_decided():
         FRENCH,
     )
 
-    assert "Aucune formulation repérée." in note
-    assert "Aucune question repérée." in note
+    assert "\n\nAucune formulation repérée.\n\n" in note
+    assert note.endswith("\n\nAucune question repérée.\n")
     assert "Le dossier est sur la table" not in note
 
 
 def test_low_confidence_candidates_are_counted_without_becoming_quotes():
     note = render_recap(
-        _meeting(Utterance(Span(0, 3), "On décide d'acheter le serveur.", confidence=0.25)),
+        _meeting(
+            Utterance(Span(0, 3), "On décide d'acheter le serveur.", confidence=0.25),
+            Utterance(Span(3, 5), "Peut-on tester le serveur ?", confidence=0.4),
+            Utterance(Span(5, 6), "Puis-je finir jeudi ?", "v1"),
+        ),
         FRENCH,
     )
 
     assert "Aucune formulation repérée." in note
-    assert "Passages écartés pour faible confiance de transcription · 1" in note
+    assert "\n\nPassages écartés pour faible confiance de transcription · 2\n" in note
+    assert "Puis-je finir jeudi ?" in note
     assert "serveur" not in note
+
+
+def test_invalid_times_are_not_invented_and_zero_is_a_real_time():
+    unreadable = float("nan")
+    meeting = _meeting(
+        Utterance(Span(unreadable, unreadable), "On retient un passage sans temps."),
+        Utterance(Span(0, 2), "On retient le passage de départ.", "v1"),
+        Utterance(Span(-1, 0), "On retient aussi le passage négatif.", ""),
+    )
+    meeting.names[""] = "Attribution inutilisable"
+    note = render_recap(meeting, FRENCH)
+
+    assert "00:00:00 · Élodie (locuteur)" in note
+    assert note.count("temps indisponible · locuteur non nommé") == 2
+    assert note.index("passage de départ.") < note.index("passage sans temps.")
+    assert "Attribution inutilisable" not in note
 
 
 def test_other_languages_leave_french_decision_patterns_inactive():
