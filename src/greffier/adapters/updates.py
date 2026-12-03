@@ -327,9 +327,9 @@ def install_from_release(
             return (False, "l'empreinte SHA-256 ne correspond pas à l'archive publiée")
         on_mac = platform.system() == "Darwin"
         destination = atelier / "contenu"
-        opened, trouble = unpack(archive, destination, native_bundle=on_mac)
+        opened, unpack_error = unpack(archive, destination, native_bundle=on_mac)
         if not opened:
-            return (False, trouble)
+            return (False, unpack_error)
         archive.unlink()
         result = _start_bundle_update(atelier, argv0) if on_mac else (True, str(destination))
         ready = result[0]
