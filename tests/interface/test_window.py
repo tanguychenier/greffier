@@ -10,6 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import ClassVar
 
+import pytest
+
 from greffier.interface.readable import button_grid as _grille
 from greffier.interface.readable import clock as _clock
 from greffier.interface.readable import dot_marker as _mark
@@ -352,3 +354,22 @@ class TestPreparingAMeetingFromTheWindow:
         window._dictation = None
         window.speak_button = type("Bouton", (), {"set_caption": lambda _self, _t: None})()
         Window._stop_dictating(window)
+
+
+def test_the_first_launch_skips_the_claude_step_for_local_users(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from greffier.adapters import model_files
+    from greffier.adapters import system_diagnostic as diagnostic
+    from greffier.adapters.configuration import Config
+    from greffier.interface.window import Window
+
+    cfg = Config.load(tmp_path / "absent.toml")
+    window = SimpleNamespace(config=cfg, _settable_mics=lambda: [("", "Automatique")])
+    monkeypatch.setattr(model_files, "missing", lambda *_args: [])
+    monkeypatch.setattr(diagnostic, "claude_installed", lambda: True)
+    monkeypatch.setattr(diagnostic, "claude_account", lambda: pytest.fail("Claude account read"))
+
+    steps = Window._first_launch_steps(window)
+
+    assert [step.key for step in steps] == ["modeles", "micro"]

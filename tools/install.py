@@ -511,8 +511,10 @@ def audio_step(ctx):
             info("fichiers déjà enregistrés est possible.")
         return
 
-    ok("WASAPI (capture de boucle intégrée à Windows)")
-    info("ffmpeg capte la sortie via « -f dshow » ou la boucle WASAPI.")
+    info("Windows : Greffier utilise les entrées DirectShow de ffmpeg.")
+    info("Pour capter le son de l’ordinateur, configure « audio.entree » (micro) et")
+    info("« audio.boucle » (entrée de boucle à activer ou installer selon la machine).")
+    info('Liste des entrées : ffmpeg -hide_banner -list_devices true -f dshow -i dummy')
 
 
 # ----------------------------------------------------------------- 3. models
@@ -806,45 +808,28 @@ def ollama_models():
 
 
 def writer_step(ctx):
-    """Chooses who writes the minutes.
-
-    Claude Code by default: telling a decision from a hypothesis and tying a
-    position to a person stays out of reach of the models that run on a
-    laptop. It is the only link of the chain that leaves the machine, and it
-    is a deliberate choice.
-
-    Ollama stays pluggable for whoever wants 100 % local, the architecture
-    allows it without changing anything else, at the price of a coarser
-    summary.
-    """
+    """Offer writers separately from unattended software installation."""
     title("4. Rédaction du compte rendu")
+    if (ctx.config / "config.toml").exists():
+        info("Le rédacteur déjà configuré est conservé.")
+        return {"moteur": "aucun", "modele": ""}
 
-    if shutil.which("claude"):
-        ok("Claude Code : rédacteur par défaut")
-        info("La transcription sort du poste vers l'API Anthropic ; le reste de la")
-        info("chaîne demeure local. Pour ne rien laisser sortir : moteur « ollama ».")
-        return {"moteur": "claude", "modele": ""}
+    if not ctx.yes and not ctx.check_only:
+        if shutil.which("claude") and ctx.ask(
+            "Activer Claude Code ? Les transcriptions seront envoyées à l'API Anthropic"
+        ):
+            return {"moteur": "claude", "modele": ""}
 
-    warn("Claude Code absent : c'est le rédacteur par défaut")
-    info("Installation : https://claude.com/claude-code")
+        if shutil.which("ollama"):
+            found = usable_model(ollama_models())
+            if found and ctx.ask(f"Activer Ollama avec {found} pour rédiger en local ?"):
+                return {"moteur": "ollama", "modele": found}
+            if not found and ctx.ask(
+                f"Télécharger {OLLAMA_MODEL} pour rédiger en local ? (~5 Go)"
+            ) and run_job(["ollama", "pull", OLLAMA_MODEL]).returncode == 0:
+                return {"moteur": "ollama", "modele": OLLAMA_MODEL}
 
-    if shutil.which("ollama"):
-        available_ones = ollama_models()
-        found = usable_model(available_ones)
-        if found:
-            ok(f"Ollama disponible en remplacement : {found} (tout reste local)")
-            return {"moteur": "ollama", "modele": found}
-        warn(
-            f"Ollama installé mais aucun modèle de synthèse reconnu "
-            f"({len(available_ones)} présents)"
-        )
-        if ctx.ask(
-            f"Télécharger {OLLAMA_MODEL} pour rédiger en local ? (~5 Go)"
-        ) and run_job(["ollama", "pull", OLLAMA_MODEL]).returncode == 0:
-            return {"moteur": "ollama", "modele": OLLAMA_MODEL}
-        ctx.to_do.append(f"ollama pull {OLLAMA_MODEL}")
-
-    warn("aucun rédacteur : transcription et voix fonctionneront, pas le compte rendu")
+    info("Transcription locale. Le rédacteur se choisit dans Réglages ou « greffier configurer ».")
     return {"moteur": "aucun", "modele": ""}
 
 
@@ -1028,8 +1013,10 @@ donnees = {data!r}
 [audio]
 # Périphériques de capture. Sur macOS, à créer une fois (voir le README) ;
 # sur Linux, le moniteur de sortie PipeWire/PulseAudio suffit.
+# Windows : « boucle » est une deuxième entrée DirectShow facultative.
 entree = {input!r}
 sortie = {output!r}
+# boucle = "Mixage stéréo (Realtek(R) Audio)"
 duree_maximale = 14400        # 4 h : garde-fou contre une réunion oubliée
 
 [transcription]
@@ -1045,7 +1032,8 @@ pas_des_prenoms = ["Copernic", "Kanban", "Trello"]
 
 [compte_rendu]
 # claude : meilleure synthèse, la transcription sort vers l'API Anthropic.
-# ollama : tout reste sur le poste, synthèse plus grossière.
+# ollama : synthèse sur le poste.
+# aucun : transcription locale et relevé local à la demande.
 moteur = {writer!r}
 modele = {model!r}
 # Adresse à qui envoyer le compte rendu. Vide = pas d'envoi.
@@ -1306,9 +1294,8 @@ def skills_folder():
 def skill_step(ctx):
     """Puts in place the skill that teaches Claude Code to repair an installation.
 
-    Greffier depends on an authenticated Claude Code instance, it is the one
-    writing the minutes, so it is the one turned to when something breaks.
-    Without this document it gropes: it cannot guess that the data lives in
+    Users who already run Claude Code can use it for troubleshooting.
+    The skill explains that the data lives in
     Application Support and not in a hidden folder, that the bundle's
     signature has to stay stable, nor that the default model is the second
     of the range on purpose.
@@ -1448,7 +1435,7 @@ def main():
     # The installation lays the tools down; the assistant decides how they are
     # used. Chaining the two keeps a machine from staying installed but mute.
     if not ctx.check_only and python.exists():
-        if ctx.yes or ctx.ask("Configurer maintenant (rédacteur, courriel, vocabulaire) ?"):
+        if not ctx.yes and ctx.ask("Configurer maintenant (rédacteur, courriel, vocabulaire) ?"):
             greffier = greffier_command(python)
             if greffier.exists():
                 subprocess.run([str(greffier), "configurer"], cwd=ROOT, check=False)

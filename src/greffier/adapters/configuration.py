@@ -142,6 +142,7 @@ class Audio(BaseModel):
         validation_alias=AliasChoices("output", "sortie"),
     )
     mic: str = Field(default="", validation_alias=AliasChoices("mic", "micro"))
+    loopback: str = Field(default="", validation_alias=AliasChoices("loopback", "boucle"))
     maximum_length: int = Field(
         default=14_400,
         validation_alias=AliasChoices("maximum_length", "duree_maximale"),
@@ -219,7 +220,7 @@ class Minutes(BaseModel):
 
     # claude | ollama | aucun
     engine: str = Field(
-        default="claude",
+        default="aucun",
         validation_alias=AliasChoices("engine", "moteur"),
     )
     language: str = Field(default="", validation_alias=AliasChoices("language", "langue"))
@@ -633,7 +634,7 @@ class _TomlSource(PydanticBaseSettingsSource):
         return _read_toml(config_folder() / "config.toml")
 
 SECTIONS: dict[str, tuple[str, ...]] = {
-    "audio": ("micro", "entree", "sortie", "duree_maximale"),
+    "audio": ("micro", "entree", "sortie", "boucle", "duree_maximale"),
     "transcription": ("moteur", "modele", "langue", "vocabulaire"),
     "direct": ("actif", "periode", "modele"),
     "locuteurs": ("pas_des_prenoms", "personnes"),
@@ -751,7 +752,9 @@ def _value(value: object) -> str:
     text = str(value).replace("\\", "\\\\").replace('"', '\\"')
     return f'"{text}"'
 
-def save_settings(config: Config, folder: Path | None = None) -> Path:
+def save_settings(
+    config: Config, folder: Path | None = None, *, save_writer: bool = True
+) -> Path:
     """Writes the configuration, keeping a copy of the previous one.
 
     Atomic: one replacement, never a truncated file. The window saves while a
@@ -759,6 +762,13 @@ def save_settings(config: Config, folder: Path | None = None) -> Path:
     stop on a syntax error.
     """
     target = config_path(folder)
+    if not save_writer:
+        # Unrelated changes must not turn a temporary writer override into a setting.
+        previous = _canonical(_read_toml(target), Config)
+        writer = Minutes.model_validate(previous.get("minutes", {}))
+        config = config.model_copy(deep=True)
+        config.minutes.engine = writer.engine
+        config.minutes.model = writer.model
     if target.exists():
         shutil.copy2(target, target.with_suffix(".toml.precedent"))
     write_private_text(target, render(config))

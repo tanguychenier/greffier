@@ -533,8 +533,8 @@ def ensure_a_token(config: Config) -> str:
     from greffier.adapters.configuration import save_settings
 
     config.api.token = secrets.token_urlsafe(32)
-    with contextlib.suppress(OSError):
-        save_settings(config)
+    with contextlib.suppress(OSError, ValueError):
+        save_settings(config, save_writer=False)
     return config.api.token
 
 

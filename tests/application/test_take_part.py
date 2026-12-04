@@ -500,7 +500,8 @@ class TestItMaySearch:
         from greffier.adapters.writer_claude import ClaudeWriter
         from greffier.wiring import assistant
 
-        brain = assistant(Config(conversation={"recherche_web": True}))
+        config = Config(minutes={"engine": "claude"}, conversation={"recherche_web": True})
+        brain = assistant(config)
         assert isinstance(brain, ClaudeWriter)
         assert brain.tools == ClaudeWriter.SEARCH_TOOLS
 
@@ -510,7 +511,8 @@ class TestItMaySearch:
         from greffier.adapters.writer_claude import ClaudeWriter
         from greffier.wiring import assistant
 
-        brain = assistant(Config(conversation={"recherche_web": False}))
+        config = Config(minutes={"engine": "claude"}, conversation={"recherche_web": False})
+        brain = assistant(config)
         assert isinstance(brain, ClaudeWriter)
         assert brain.tools == ()
 

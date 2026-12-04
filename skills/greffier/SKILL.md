@@ -77,8 +77,10 @@ signé avec un certificat, Apple s'il y en a un dans le trousseau, sinon un
 certificat local créé une fois pour toutes. **Ne signe jamais ad hoc pour
 « aller plus vite »** : les autorisations de l'utilisateur seraient à redonner.
 
-**Le rédacteur par défaut est le second de la gamme, pas le premier.** C'est
-`opus` pour Claude Code (`config.py`, `CLAUDE_PAR_DEFAUT`). Rédiger un compte
+**La transcription reste locale par défaut.** Le compte rendu généré requiert
+un choix de rédacteur. Claude Code envoie le texte à Anthropic, Ollama rédige
+sur le poste. Si Claude Code est choisi, son modèle par défaut est `opus`
+(`adapters/configuration.py`, `Minutes.CLAUDE_DEFAULT`). Rédiger un compte
 rendu à partir d'une transcription déjà découpée et attribuée est un travail de
 synthèse, pas de raisonnement long : le haut de la gamme rend le même document
 en entamant un quota bien plus vite. **Ne « corrige » pas ce défaut vers le

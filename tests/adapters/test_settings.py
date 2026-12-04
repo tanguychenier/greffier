@@ -87,6 +87,23 @@ class TestWhatIsNeverWritten:
 
 
 class TestWritingTheSettingsFile:
+    def test_an_unrelated_save_does_not_make_an_environment_writer_permanent(
+        self, tmp_path, monkeypatch
+    ):
+        folder = tmp_path / "c"
+        settings.save_settings(Config(minutes={"moteur": "ollama"}), folder=folder)
+        monkeypatch.setenv("GREFFIER_MINUTES__ENGINE", "claude")
+        monkeypatch.setenv("GREFFIER_MINUTES__MODEL", "sonnet")
+        config = Config(appearance={"theme": "sombre"})
+        assert config.minutes.engine == "claude"
+
+        file = settings.save_settings(config, folder=folder, save_writer=False)
+        monkeypatch.delenv("GREFFIER_MINUTES__ENGINE")
+        monkeypatch.delenv("GREFFIER_MINUTES__MODEL")
+        restored = Config.load(file)
+        assert (restored.minutes.engine, restored.minutes.model) == ("ollama", "")
+        assert restored.appearance.theme == "sombre"
+
     def test_the_file_is_written_where_the_settings_are_read(self, tmp_path, filled_in):
         file = settings.save_settings(filled_in, folder=tmp_path / "ailleurs")
         assert file == tmp_path / "ailleurs/config.toml"

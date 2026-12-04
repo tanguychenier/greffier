@@ -29,11 +29,8 @@ def without_an_environment(monkeypatch, tmp_path):
 
 
 class TestTheDefaults:
-    def test_claude_writes_the_minutes_by_default(self):
-        """A deliberate choice: writing up a set of minutes goes beyond what a laptop
-        model can do. The one link that is not local, and it is owned.
-        """
-        assert Config().minutes.engine == "claude"
+    def test_a_fresh_configuration_has_no_minutes_writer(self):
+        assert Config().minutes.engine == "aucun"
 
     def test_a_machine_with_no_settings_works(self):
         config = Config()
@@ -57,7 +54,7 @@ class TestWhichModelWritesTheMinutes:
         the range returns the same document while eating a quota much faster. The
         choice stays open, both ways.
         """
-        assert Config().minutes.effective_model == "opus"
+        assert Config(minutes={"moteur": "claude"}).minutes.effective_model == "opus"
 
     def test_an_explicit_setting_wins(self):
         config = Config(minutes={"moteur": "claude", "modele": "fable"})
@@ -135,7 +132,7 @@ class TestWhereTheSettingsComeFrom:
 
     def test_a_missing_file_is_not_an_error(self, tmp_path):
         """Cas d'un poste qui vient d'installer."""
-        assert Config.load(tmp_path / "nulle-part.toml").minutes.engine == "claude"
+        assert Config.load(tmp_path / "nulle-part.toml").minutes.engine == "aucun"
 
     def test_an_unreadable_file_is_an_error(self, tmp_path):
         """Better to say so than to apply something other than what is written."""
@@ -442,7 +439,7 @@ class TestTheFrenchSpellingOfAVariable:
 
     def test_a_variable_naming_no_section_is_left_alone(self, monkeypatch):
         monkeypatch.setenv("GREFFIER_NULLE_PART__X", "1")
-        assert Config().minutes.engine == "claude"
+        assert Config().minutes.engine == "aucun"
 
 
 EXAMPLE = Path(__file__).resolve().parents[2] / ".env.exemple"
@@ -466,6 +463,7 @@ class TestTheExampleEnvFile:
         "GREFFIER_LOCUTEURS__PERSONNES": ("6", "speakers.people", 6),
         "GREFFIER_AUDIO__ENTREE": ("Salle", "audio.input", "Salle"),
         "GREFFIER_AUDIO__SORTIE": ("Casque", "audio.output", "Casque"),
+        "GREFFIER_AUDIO__BOUCLE": ("Mixage stéréo", "audio.loopback", "Mixage stéréo"),
         "GREFFIER_COURRIEL__SERVEUR": ("smtp.exemple.fr", "email.server", "smtp.exemple.fr"),
         "GREFFIER_COURRIEL__PORT": ("2525", "email.port", 2525),
         "GREFFIER_COURRIEL__UTILISATEUR": ("moi@exemple.fr", "email.user", "moi@exemple.fr"),
@@ -474,6 +472,22 @@ class TestTheExampleEnvFile:
         "GREFFIER_CHEMINS__MODELES": ("/modeles", "paths.models", Path("/modeles")),
         "GREFFIER_CHEMINS__DONNEES": ("/donnees", "paths.data", Path("/donnees")),
     }
+
+    @pytest.mark.parametrize("configured", [None, "claude", "ollama"])
+    def test_the_example_leaves_the_writer_choice_to_settings(self, tmp_path, configured):
+        from greffier.locations import config_folder
+
+        (tmp_path / ".env").write_bytes(EXAMPLE.read_bytes())
+        if configured:
+            folder = config_folder()
+            folder.mkdir(parents=True)
+            (folder / "config.toml").write_text(
+                f'[compte_rendu]\nmoteur = "{configured}"\nmodele = "personnalise"\n',
+                encoding="utf-8",
+            )
+        config = Config.load()
+        assert config.minutes.engine == (configured or "aucun")
+        assert config.minutes.model == ("personnalise" if configured else "")
 
     def test_every_documented_variable_has_its_proof_here(self):
         documented = set(re.findall(r"(GREFFIER_[A-Z_]+)=", EXAMPLE.read_text(encoding="utf-8")))

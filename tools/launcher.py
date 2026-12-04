@@ -61,9 +61,9 @@ def main() -> int:
                     setattr(sys, name, stream)
                     files.callback(setattr, sys, name, previous)
             # Import after the streams are ready so console helpers see UTF-8 logs.
-            from greffier.cli import application
+            from greffier.__main__ import main as companion
 
-            application()
+            companion()
         return 0
     if "--version" in sys.argv:
         print(f"Greffier {version()}")

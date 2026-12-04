@@ -136,7 +136,7 @@ def outlook_present() -> bool:
         return False
     return Path("/Applications/Microsoft Outlook.app").exists()
 
-def system_capture() -> Reading:
+def system_capture(loopback: str = "") -> Reading:
     """What it takes to record back what the speakers play."""
     if SYSTEM == "Darwin":
         output = subprocess.run(["system_profiler", "SPAudioDataType"],
@@ -156,11 +156,22 @@ def system_capture() -> Reading:
             detail="moniteur PipeWire/PulseAudio" if present else "aucun serveur de son",
             remedy="installe « pipewire-pulse » ou « pulseaudio »",
         )
+    if loopback:
+        from greffier.adapters.audio_dshow import devices
+
+        detected = devices().count(loopback) == 1
+        return Reading(
+            name="Capture du son des autres participants",
+            present=detected,
+            detail=(f"entrée DirectShow « {loopback} » détectée, fais un essai d'enregistrement"
+                    if detected else f"entrée DirectShow « {loopback} » absente ou ambiguë"),
+            remedy="vérifie le nom de l'entrée configurée dans « audio.boucle »",
+        )
     return Reading(
         name="Capture du son des autres participants",
         present=False,
-        detail="capture système à vérifier avec l’entrée audio choisie",
-        remedy="configure une entrée de boucle audio accessible à FFmpeg DirectShow",
+        detail="aucune entrée de boucle déclarée, seul le micro sera enregistré",
+        remedy="configure « audio.boucle » avec une entrée accessible à FFmpeg DirectShow",
     )
 
 def mic_present() -> Reading:
@@ -221,7 +232,7 @@ def known_voices(data_folder: Path | None = None) -> Reading:
     return Reading(name="Banque de voix", present=True,
                    detail=f"{len(known)} personne(s) reconnue(s) sans rien dire")
 
-def examine(data_folder: Path | None = None) -> Diagnostic:
+def examine(data_folder: Path | None = None, *, loopback: str = "") -> Diagnostic:
     """Everything worth knowing before configuring the tool."""
     infos = recorder(data_folder)
     readings = [
@@ -232,7 +243,7 @@ def examine(data_folder: Path | None = None) -> Diagnostic:
             is_blocking=True,
         ),
         mic_present(),
-        system_capture(),
+        system_capture(loopback),
         Reading(
             name="Claude Code", present=claude_installed(),
             detail=claude_version() or "absent",

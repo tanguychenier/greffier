@@ -3,8 +3,8 @@
 Records a meeting, works out who is speaking, and writes the minutes.
 Transcription and voice recognition run **locally**, on macOS, Linux and
 Windows, on the graphics card where there is one, on the processor otherwise.
-Only the writing of the minutes can leave the machine, and only if you want it
-to: `ollama` keeps that here as well.
+Transcription stays local by default. Choose a provider to enable generated
+minutes. Ollama runs locally, while Claude Code sends the transcript to Anthropic.
 
 > A *greffier* is a court clerk: he attends the session, notes who said what,
 > and produces the record.
@@ -118,14 +118,14 @@ in its PATH, and writes a menu entry: `greffier` answers in any terminal, and
 the window is found by typing its name. On Windows the command stays in the
 environment, whose folder the installer prints.
 
-It then moves on to the **configuration assistant**, which asks the questions
-that matter and writes a valid `.env`:
+At the end of an interactive installation you can start the **configuration
+assistant**, which saves the writer in the same settings as the window and
+writes a `.env` for the other options:
 
 - what the machine can do (memory, compute, microphone, system sound capture)
   and **which model it can run without suffering**;
-- who writes: is the command-line assistant installed, and **is the session
-  open**? Without that, the failure would only surface after an hour of
-  transcription;
+- who writes the minutes, if anyone. If you choose Claude Code, Greffier checks
+  that it is installed and signed in;
 - where the minutes arrive: by mail (Outlook already authenticated, otherwise
   SMTP, with the password kept out of the file) or simply in a folder;
 - the vocabulary of your meetings, which also serves as a list of words never
@@ -151,7 +151,7 @@ start it.
 |---|---|---|---|
 | Transcription | whisper.cpp, Metal-accelerated | faster-whisper | faster-whisper |
 | Voice prints | sherpa-onnx | sherpa-onnx | sherpa-onnx |
-| Capturing everyone else's sound | BlackHole (driver to install) | PipeWire/PulseAudio monitor, **nothing to install** | WASAPI loopback, built in |
+| Capturing everyone else's sound | BlackHole (driver to install) | PipeWire/PulseAudio monitor, **nothing to install** | A named DirectShow loopback input, if available |
 | Writing the minutes | Ollama (local) or a command-line assistant | same | same |
 | Sending the minutes | Outlook already authenticated, otherwise SMTP | SMTP | SMTP |
 | Interface | **the same window** (Tkinter) | same, but without font antialiasing | same |
@@ -170,8 +170,33 @@ interface**, precisely the two places the architecture isolates behind ports.
 
 On macOS two audio devices have to be created once: `Reunion Entree`
 (aggregate: microphone + BlackHole) and `Reunion Sortie` (multi-output:
-headphones + BlackHole). On Linux and Windows there is nothing of the sort: the
-system already exposes a way to re-record its own output.
+headphones + BlackHole). Linux exposes playback through its sound server.
+
+On Windows, Greffier opens a microphone for meetings and dictation through
+FFmpeg DirectShow. The ZIP includes `LISEZ-MOI.txt` with instructions for
+installing `ffmpeg` and `ffprobe`, which the app checks on startup. To record
+the other participants as well, enable a playback
+loopback input for the output you actually use. This can be **Stereo Mix** if the
+audio driver offers it, or the recording endpoint of a virtual audio cable.
+Choose the microphone under **Réglages → Appareil** and the loopback under
+**Son du PC**. For command-line use, list available inputs and copy their exact
+names into `config.toml`:
+
+```powershell
+ffmpeg -hide_banner -list_devices true -f dshow -i dummy
+```
+
+```toml
+[audio]
+entree = "Microphone (USB)"
+boucle = "Stereo Mix (Realtek(R) Audio)"
+```
+
+In that setup Greffier keeps the microphone in the left channel and the
+computer sound in the right channel. Leave `boucle` unset for a microphone-only
+meeting. With only one DirectShow input, `entree` can stay unset. If there are
+several inputs, specify the microphone. Play audio on your meeting output and
+make a short trial recording before relying on a named loopback input.
 
 > A macOS aggregate device references **specific hardware**. Headphones
 > unplugged means the microphone is missing from the aggregate, which means a
@@ -227,30 +252,31 @@ peripherique = "auto"   # auto | cuda | cpu
 
 ### Writing the minutes
 
-**A command-line assistant by default.** Telling a decision from a hypothesis,
-attaching a position to a person, flagging what the transcription lost rather
-than filling it in: that is out of reach of models that run on a laptop. It is
-the **only link in the chain that leaves the machine** (the transcription goes
-to a remote API) and it is a deliberate choice.
+Recording, transcription and voice recognition run locally. A new installation,
+including `tools/install.py --oui`, starts with no writer selected. For a local
+recap of a transcribed meeting, choose **Réunions → Relevé local** or run
+`greffier releve`.
 
-To let nothing out at all, **Ollama** replaces it without changing anything
-else, at the price of a coarser summary:
+To enable generated minutes, choose a writer in **Réglages** or run
+`greffier configurer`:
+
+- **Ollama** writes the minutes on your computer. An installed model is required.
+- **Claude Code** sends the transcript to Anthropic for writing. A Claude Code
+  session on the same computer does not activate this setting. Greffier uses
+  `opus` unless you choose another model in **Réglages** or set
+  `GREFFIER_MINUTES__MODEL`.
+
+You can choose a writer for a single command:
 
 ```sh
 GREFFIER_MINUTES__ENGINE=ollama greffier traiter reunion.wav
 ```
 
-The assistant writes with the **second model in the range**, not the first. That
-is a choice, not a limitation put up with: writing from a transcription that is
-already split and attributed is summarising work, not long reasoning. The top of
-the range produces the same document while eating through a quota far faster:
-one meeting a day is enough to feel it. The model is requested **explicitly** at
-call time, so that the minutes do not change author according to the machine's
-personal setting. It can be changed in the Settings tab, or through
-`GREFFIER_MINUTES__MODEL`.
-
-With neither one nor the other, transcription and voice identification still
-work; only the minutes are missing.
+Existing configurations with a writer set keep that choice. Without a writer
+setting, Greffier transcribes locally and leaves generated minutes disabled.
+If an earlier version of `greffier configurer` set the writer in `.env`, rerun
+it to move that choice to the shared settings. Explicit environment and `.env`
+overrides still take priority. The window shows the writer that remains active.
 
 #### Reviewing a transcript without a model
 
@@ -306,7 +332,7 @@ stay in the file: they are lists, and a form would truncate them.
 
 | Variable | Role |
 |---|---|
-| `GREFFIER_MINUTES__ENGINE` | `claude`, `ollama` or `aucun` |
+| `GREFFIER_MINUTES__ENGINE` | `aucun` (default), `ollama` or `claude` |
 | `GREFFIER_MINUTES__MODEL` | the writer's model, the second of the range by default |
 | `GREFFIER_MINUTES__RECIPIENT` | who to send the minutes to |
 | `GREFFIER_TRANSCRIPTION__LANGUAGE` | two-letter code; **left empty, the model works it out itself** |

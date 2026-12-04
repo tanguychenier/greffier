@@ -23,7 +23,7 @@ from greffier.adapters.notifications import SystemNotifier
 from greffier.adapters.voice_bank_files import FileVoiceBank
 from greffier.application import tidy as ranger_module
 from greffier.application.name_voice import VoiceToName, extract_audio, voices_to_name
-from greffier.application.process import ChainStopped
+from greffier.application.process import ChainStopped, Outcome
 from greffier.application.render import regenerate_minutes
 from greffier.domain.minutes import title
 from greffier.locations import config_folder
@@ -311,8 +311,14 @@ def process(
     if missing_names and not _ask_for_names(config, audio.stem):
         typer.echo(f"\nPour nommer les voix : greffier voix {audio.stem}")
 
+    _report_minutes(outcome, config)
+
+
+def _report_minutes(outcome: Outcome, config: Config) -> None:
     if outcome.minutes_written:
         typer.echo(f"Compte rendu  : {outcome.minutes_written}")
+    elif outcome.master_file and config.minutes.engine == "aucun":
+        typer.echo("Relevé local  : greffier releve")
     if outcome.sent:
         typer.secho("Envoyé par mail.", fg=typer.colors.GREEN)
 
@@ -516,7 +522,7 @@ def diagnostic_(
         # The command that says what is missing must not end in a traceback.
         typer.secho(f"  ✗ {'Configuration':<38} {unreadable}", fg=typer.colors.RED)
         raise typer.Exit(1) from unreadable
-    state = checker.examine(config.paths.data)
+    state = checker.examine(config.paths.data, loopback=config.audio.loopback)
     recorder = state.recorder
     typer.echo(
         f"{recorder.system} {recorder.architecture} · {recorder.memory_gb:.0f} Go · "
@@ -594,7 +600,7 @@ def record(
     previous = _prepare_capture(config)
     try:
         state = recording(config).start_recording(name, previous_output=previous)
-    except (RuntimeError, FileNotFoundError) as trouble:
+    except (OSError, RuntimeError) as trouble:
         typer.secho(f"✗ {trouble}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from trouble
     typer.secho(f"● Enregistrement de « {state.name} »", fg=typer.colors.RED)
@@ -628,7 +634,10 @@ def _say_what_room_is_left(config: Config) -> None:
     free_space = _room_left(config)
     if free_space is None:
         return
-    rest = space.Room(free_space, channels=2 if platform.system() == "Darwin" else 1)
+    stereo = platform.system() == "Darwin" or (
+        platform.system() == "Windows" and config.audio.loopback
+    )
+    rest = space.Room(free_space, channels=2 if stereo else 1)
     said = space.said_in_french(rest)
     if not said:
         return
@@ -2343,7 +2352,7 @@ def write_up(
     engine = writer(config)
     if engine is None:
         typer.secho(
-            "Aucun rédacteur configuré : « compte_rendu.moteur » vaut « aucun ».",
+            "Aucun rédacteur configuré. « greffier releve » utilise la transcription en local.",
             fg=typer.colors.RED, err=True,
         )
         raise typer.Exit(1)
