@@ -45,7 +45,7 @@ def _record_what_the_diagnostic_examines(monkeypatch):
 
     examined = []
 
-    def examine(data_folder=None):
+    def examine(data_folder=None, **_audio_options):
         examined.append(data_folder)
         return Diagnostic(recorder=Recorder(system="Linux", architecture="x86_64", memory_gb=16.0))
 

@@ -473,10 +473,16 @@ def _sender(config: Config, require_recipient: bool = True) -> outbound.Sender |
 
 def _audio_recorder(config: Config) -> FfmpegRecorder:
     """Audio capture. One construction, three callers."""
-    return FfmpegRecorder(config.audio.input, config.audio.maximum_length)
+    return FfmpegRecorder(
+        config.audio.input, config.audio.maximum_length, loopback=config.audio.loopback,
+    )
 
-def list_(config: Config) -> CoreAudioLister:
+def list_(config: Config) -> outbound.Lister:
     """Reading the audio hardware, for the watch and the diagnostic."""
+    if platform.system() == "Windows":
+        from greffier.adapters.audio_dshow import DirectShowLister
+
+        return DirectShowLister()
     source = Path(__file__).resolve().parent.parent.parent / "macos/creer-peripheriques.swift"
     ready = Path(sys.executable).resolve().parent.parent / "Resources/lister-peripheriques"
     return CoreAudioLister(
@@ -485,10 +491,13 @@ def list_(config: Config) -> CoreAudioLister:
 
 def recording(config: Config) -> Recording:
     """The recording state machine, shared by two commands."""
+    from greffier.adapters.audio_windows import process_alive
+
     return Recording(
         audio_recorder=_audio_recorder(config),
         audio_folder=config.paths.recordings,
         state_file=config.paths.data / "etat.json",
+        process_alive=process_alive if platform.system() == "Windows" else None,
     )
 
 def wire_up(config: Config) -> Chain:

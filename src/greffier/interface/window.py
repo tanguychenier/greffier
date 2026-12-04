@@ -260,6 +260,8 @@ class Window:
         self.status_line.grid(row=2, column=0, sticky="ew", pady=(14, 0))
         self._report_resumable_meetings()
         self._report_a_newer_bundle()
+        if self._missing_windows_audio_tools():
+            self.status_line.configure(text="Outils audio manquants · Réglages → Aide FFmpeg")
         # Both of those write a line in the window. The next one opens a box,
         # and a box opened from here is a question asked before there is
         # anything behind it to make sense of the question: on a machine with
@@ -1171,11 +1173,7 @@ class Window:
         self.settings_word.grid(row=0, column=0, sticky="w")
         inside = self._scrolling_area(page)
 
-        rank = 0
-        rank = self._block(inside, rank, "Micro", "Celui que Greffier prend au démarrage.")
-        self.microphone_setting = self._dropdown(inside, rank, "Appareil")
-        rank += 1
-
+        rank = self._capture_settings(inside)
         rank = self._block(inside, rank, "Participants",
                           "Le nombre de personnes autour de la table, si vous le connaissez.")
         self.attendees_setting = self._dropdown(inside, rank, "Personnes",
@@ -1581,6 +1579,47 @@ class Window:
         listing.grid(row=rank, column=1, sticky="w", pady=3)
         return listing
 
+    def _capture_settings(self, parent: tk.Frame) -> int:
+        rank = self._block(parent, 0, "Micro", "Celui que Greffier prend au démarrage.")
+        self.microphone_setting = self._dropdown(parent, rank, "Appareil")
+        self.loopback_setting: Listing | None = None
+        if platform.system() == "Windows":
+            self.loopback_setting = self._dropdown(parent, rank + 1, "Son du PC")
+            Button(parent, "Aide FFmpeg", self._show_windows_audio_help,
+                   self.colours, width=164, height=32).grid(
+                       row=rank + 2, column=1, sticky="w", pady=3,
+                   )
+            return rank + 3
+        return rank + 1
+
+    def _missing_windows_audio_tools(self) -> tuple[str, ...]:
+        if platform.system() != "Windows":
+            return ()
+        from greffier.adapters.audio_windows import missing_tools
+
+        return missing_tools()
+
+    def _show_windows_audio_help(self) -> None:
+        from greffier.adapters.audio_windows import INSTALL_COMMAND, setup_help
+
+        missing = self._missing_windows_audio_tools()
+        if not missing:
+            asking.tell("Outils audio", "ffmpeg et ffprobe sont disponibles.")
+            return
+        if asking.ask_yes_no(
+            "Outils audio Windows", setup_help(missing) + "\n\nCopier la commande WinGet ?",
+            default="no",
+        ):
+            self.root.clipboard_clear()
+            self.root.clipboard_append(INSTALL_COMMAND)
+
+    def _audio_tools_ready(self, *, need_ffprobe: bool = True) -> bool:
+        missing = self._missing_windows_audio_tools()
+        if missing and (need_ffprobe or "ffmpeg" in missing):
+            self._show_windows_audio_help()
+            return False
+        return True
+
     def _entry(self, parent: tk.Frame, rank: int, caption: str, width: int) -> tk.Entry:
         self._text(parent, caption, size=11, pale=True).grid(
             row=rank, column=0, sticky="w", padx=(0, 12), pady=2)
@@ -1615,7 +1654,15 @@ class Window:
         """Fills the form from the configuration in force."""
         from greffier.adapters.configuration import CLAUDE_MODELS
 
-        self.microphone_setting.fill_menu(list(self._settable_mics()), self.config.audio.mic)
+        self.microphone_setting.fill_menu(list(self._settable_mics()), self._configured_mic())
+        if self.loopback_setting is not None:
+            names = self._listed_inputs()
+            loopback = self.config.audio.loopback
+            if loopback and loopback not in names:
+                names.append(loopback)
+            self.loopback_setting.fill_menu(
+                [("", "Micro seul"), *((name, name) for name in names)], loopback,
+            )
         self.model_setting.fill_menu(list(self._models_present()),
                                    self.config.transcription.model)
         self.language_setting.fill_menu(list(self.LANGUAGES), self.config.transcription.language)
@@ -1636,20 +1683,27 @@ class Window:
         self.attendees_setting.fill_menu(list(self.ATTENDEES),
                                          str(people) if people else "")
 
-    def _settable_mics(self) -> tuple[tuple[str, str], ...]:
-        """The mics plugged in, plus automatic mode."""
+    def _listed_inputs(self) -> list[str]:
+        """The inputs offered by this system's device adapter."""
         from greffier.wiring import list_
 
-        names: list[str] = []
         try:
             hardware = list_(self.config).read()
         except (OSError, RuntimeError):
-            hardware = None
-        if hardware is not None:
-            names = [p.name for p in hardware.mics
-                    if not p.uid.startswith("com.reunions.")
-                    and "blackhole" not in p.name.lower()]
-        wanted_one = self.config.audio.mic
+            return []
+        return [p.name for p in hardware.mics
+                if not p.uid.startswith("com.reunions.") and "blackhole" not in p.name.lower()]
+
+    def _configured_mic(self) -> str:
+        audio = self.config.audio
+        if platform.system() == "Windows" and audio.input not in ("", "default"):
+            return audio.input
+        return audio.mic
+
+    def _settable_mics(self) -> tuple[tuple[str, str], ...]:
+        """The mics plugged in, plus automatic mode."""
+        names = [name for name in self._listed_inputs() if name != self.config.audio.loopback]
+        wanted_one = self._configured_mic()
         if wanted_one and wanted_one not in names:
             names.append(f"{wanted_one}")
         return (("", self.says("fenetre.micro_automatique")),
@@ -1842,6 +1896,12 @@ class Window:
         theme_before = self.config.appearance.theme
         fresh_part = self.config.model_copy(deep=True)
         fresh_part.audio.mic = self.microphone_setting.value()
+        if self.loopback_setting is not None:
+            fresh_part.audio.input = fresh_part.audio.mic or "default"
+            fresh_part.audio.loopback = self.loopback_setting.value()
+            if fresh_part.audio.loopback == fresh_part.audio.input:
+                self.settings_word.configure(text="Choisissez deux entrées audio distinctes.")
+                return
         fresh_part.transcription.model = self.model_setting.value()
         fresh_part.transcription.language = self.language_setting.value()
         fresh_part.minutes.engine = engine
@@ -1867,7 +1927,11 @@ class Window:
             self.settings_word.configure(text=f"Échec de l'enregistrement : {trouble}")
             return
 
+        audio_changed = self.loopback_setting is not None and fresh_part.audio != self.config.audio
         self.config = fresh_part
+        if audio_changed:
+            self._known_microphones = ()
+            self._load_mics()
         # The wall-clock shown to the person, in their own zone.
         words = [f"Enregistré · {datetime.now().strftime('%H:%M:%S')}"]  # noqa: DTZ005
         if fresh_part.minutes.engine == "claude":
@@ -1880,26 +1944,15 @@ class Window:
 
     def _load_mics(self) -> None:
         """Offers the mics actually plugged in, the configured one first."""
-        from greffier.wiring import list_
-
-        try:
-            hardware = list_(self.config).read()
-        except (OSError, RuntimeError):
-            hardware = None
-        names: list[str] = []
-        if hardware is not None:
-            names = [
-                p.name for p in hardware.mics
-                if not p.uid.startswith("com.reunions.")
-                and "blackhole" not in p.name.lower()
-            ]
-        propositions = (("", self.says("fenetre.micro_automatique")),
-                        *((name, name) for name in names))
+        windows = platform.system() == "Windows"
+        propositions = (self._settable_mics() if windows else
+                        (("", self.says("fenetre.micro_automatique")),
+                         *((name, name) for name in self._listed_inputs())))
         if propositions == self._known_microphones:
             return
+        wanted_one = self._configured_mic()
+        chosen = wanted_one if windows and not self._known_microphones else self.mic.value()
         self._known_microphones = propositions
-        chosen = self.mic.value()
-        wanted_one = self.config.audio.mic
         known = [key for key, _ in propositions]
         kept = chosen if chosen in known else (wanted_one if wanted_one in known else "")
         self.mic.fill_menu(list(propositions), kept)
@@ -1996,10 +2049,16 @@ class Window:
             start_the_watch,
         )
         from greffier.cli import _prepare_capture
+        from greffier.wiring import recording
 
+        if not self._audio_tools_ready():
+            return
         chosen = self.mic.value()
         if chosen:
             self.config.audio.mic = chosen
+        if platform.system() == "Windows":
+            self.config.audio.input = chosen or "default"
+            self.recorder = recording(self.config)
         if not self._the_disk_can_hold_a_meeting():
             return
         try:
@@ -2008,7 +2067,7 @@ class Window:
             start_the_watch(self.config.paths.data)
             start_the_live_thread(
                 self.config.paths.data, self.config.live.active)
-        except (RuntimeError, FileNotFoundError) as trouble:
+        except (OSError, RuntimeError) as trouble:
             asking.complain("Greffier", str(trouble))
             return
         self._probe_the_send()
@@ -2031,7 +2090,10 @@ class Window:
             free_space = shutil.disk_usage(target).free
         except OSError:
             return True
-        rest = space.Room(free_space, channels=2 if platform.system() == "Darwin" else 1)
+        stereo = platform.system() == "Darwin" or (
+            platform.system() == "Windows" and self.config.audio.loopback
+        )
+        rest = space.Room(free_space, channels=2 if stereo else 1)
         said = space.said_in_french(rest)
         if not said:
             return True
@@ -2464,6 +2526,8 @@ class Window:
         identifier = self._selection()
         if identifier is None:
             self.status_line.configure(text=self.says("reunions.choisis_une_reunion"))
+            return
+        if not self._audio_tools_ready():
             return
         try:
             audio = self.store.read(identifier).audio
@@ -3570,13 +3634,17 @@ class Window:
         from greffier.adapters.dictation_ffmpeg import Dictation
         from greffier.domain.dictating import Take
 
+        if not self._audio_tools_ready(need_ffprobe=False):
+            return
         self._open_the_voice()
 
-        dictation = Dictation(self.config.audio.mic or self.config.audio.input)
+        device = (self.mic.value() or self._configured_mic() if platform.system() == "Windows"
+                  else self.config.audio.mic or self.config.audio.input)
+        dictation = Dictation(device)
         file = self.config.paths.data / "dictee.wav"
         try:
             dictation.start(file)
-        except OSError as trouble:
+        except (OSError, RuntimeError) as trouble:
             self._say_while_preparing("note", str(trouble))
             return
         self._dictation = dictation
@@ -3607,7 +3675,11 @@ class Window:
         self.speak_button.set_caption(self.says("conversation.parler"))
         if dictation is None:
             return
-        file = dictation.stop()
+        try:
+            file = dictation.stop()
+        except (OSError, RuntimeError) as trouble:
+            self._say_while_preparing("note", str(trouble))
+            return
         if file is None:
             self._say_while_preparing("note", self.says("conversation.rien_entendu"))
             return

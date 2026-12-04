@@ -516,7 +516,7 @@ def diagnostic_(
         # The command that says what is missing must not end in a traceback.
         typer.secho(f"  ✗ {'Configuration':<38} {unreadable}", fg=typer.colors.RED)
         raise typer.Exit(1) from unreadable
-    state = checker.examine(config.paths.data)
+    state = checker.examine(config.paths.data, loopback=config.audio.loopback)
     recorder = state.recorder
     typer.echo(
         f"{recorder.system} {recorder.architecture} · {recorder.memory_gb:.0f} Go · "
@@ -594,7 +594,7 @@ def record(
     previous = _prepare_capture(config)
     try:
         state = recording(config).start_recording(name, previous_output=previous)
-    except (RuntimeError, FileNotFoundError) as trouble:
+    except (OSError, RuntimeError) as trouble:
         typer.secho(f"✗ {trouble}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from trouble
     typer.secho(f"● Enregistrement de « {state.name} »", fg=typer.colors.RED)
@@ -628,7 +628,10 @@ def _say_what_room_is_left(config: Config) -> None:
     free_space = _room_left(config)
     if free_space is None:
         return
-    rest = space.Room(free_space, channels=2 if platform.system() == "Darwin" else 1)
+    stereo = platform.system() == "Darwin" or (
+        platform.system() == "Windows" and config.audio.loopback
+    )
+    rest = space.Room(free_space, channels=2 if stereo else 1)
     said = space.said_in_french(rest)
     if not said:
         return

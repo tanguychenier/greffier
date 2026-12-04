@@ -213,7 +213,9 @@ jobs:
             ${{ runner.temp }}/meeting-proof/*.log
             ${{ runner.temp }}/meeting-proof/data/transcriptions/*.txt
       - name: Zip it
-        run: Compress-Archive -Path dist\Greffier -DestinationPath Greffier-windows.zip
+        run: |
+          Copy-Item tools\LISEZ-MOI-Windows.txt dist\Greffier\LISEZ-MOI.txt
+          Compress-Archive -Path dist\Greffier -DestinationPath Greffier-windows.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Greffier-windows
